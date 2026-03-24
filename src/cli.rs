@@ -6,7 +6,7 @@ use std::path::PathBuf;
     name = "hideandseek",
     about = "A steganography tool for embedding and extracting hidden data in images and audio files",
     version,
-    after_long_help = "\
+    after_help = "\
 Common flags (per subcommand):
   -i, --input <FILE>         Input carrier file (embed/extract/info)
   -o, --output <FILE>        Output file path (embed/extract)
