@@ -120,9 +120,23 @@ fn cmd_extract(args: cli::ExtractArgs, verbosity: Verbosity) -> Result<()> {
         eprintln!("Extracted blob: {} bytes", blob.len());
     }
 
-    // Handle encryption
-    let encryption = args.encryption.map(EncryptionAlgorithm::from);
-    let password = get_password(args.password.as_deref(), encryption.is_some())?;
+    // Peek at the header to check if the payload is encrypted
+    let (peek_header, _) = header::Header::from_bytes(&blob)
+        .with_context(|| "failed to parse payload header")?;
+
+    // Use password if provided, or prompt if the header says data is encrypted
+    let password = if let Some(pw) = args.password {
+        Some(pw)
+    } else if peek_header.encrypted {
+        let pw = rpassword::prompt_password("Enter password: ")
+            .with_context(|| "failed to read password")?;
+        if pw.is_empty() {
+            return Err(HideAndSeekError::PasswordRequired.into());
+        }
+        Some(pw)
+    } else {
+        None
+    };
 
     // Recover the original payload
     let (header, data) = payload::recover_payload(&blob, password.as_deref())
