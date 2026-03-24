@@ -125,3 +125,35 @@ pub fn extract(input: &Path) -> Result<Vec<u8>, HideAndSeekError> {
 
     Ok(data)
 }
+
+/// Sanitize a WAV file by zeroing all sample LSBs, removing any hidden data.
+/// Returns Ok(true) if hidden data was detected and removed, Ok(false) otherwise.
+pub fn sanitize(input: &Path, output: &Path) -> Result<bool, HideAndSeekError> {
+    let had_data = extract(input).is_ok();
+
+    let mut reader = WavReader::open(input)?;
+    let spec = reader.spec();
+
+    if spec.sample_format != SampleFormat::Int {
+        return Err(HideAndSeekError::UnsupportedFormat(
+            "only PCM (integer) WAV files are supported".into(),
+        ));
+    }
+
+    let samples: Vec<i32> = reader.samples::<i32>().map(|s| s.unwrap()).collect();
+
+    let out_spec = WavSpec {
+        channels: spec.channels,
+        sample_rate: spec.sample_rate,
+        bits_per_sample: spec.bits_per_sample,
+        sample_format: SampleFormat::Int,
+    };
+
+    let mut writer = WavWriter::create(output, out_spec)?;
+    for sample in &samples {
+        writer.write_sample(sample & !1)?;
+    }
+    writer.finalize()?;
+
+    Ok(had_data)
+}

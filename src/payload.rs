@@ -55,23 +55,37 @@ pub fn prepare_payload(
     Ok(blob)
 }
 
-/// Recover a payload from an extracted blob: parse header, optionally decrypt,
-/// optionally decompress. Returns (header, original_data).
+/// Recover a single payload from an extracted blob: parse header, optionally
+/// decrypt, optionally decompress. Returns (header, original_data).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn recover_payload(
     blob: &[u8],
     password: Option<&str>,
 ) -> Result<(Header, Vec<u8>), HideAndSeekError> {
+    let (header, data, _) = recover_payload_at(blob, 0, password)?;
+    Ok((header, data))
+}
+
+/// Recover a single payload starting at `offset` within the blob.
+/// Returns (header, decrypted_data, bytes_consumed) so callers can iterate.
+fn recover_payload_at(
+    blob: &[u8],
+    offset: usize,
+    password: Option<&str>,
+) -> Result<(Header, Vec<u8>, usize), HideAndSeekError> {
+    let slice = &blob[offset..];
+
     // Step 1: Parse header
-    let (header, header_size) = Header::from_bytes(blob)?;
+    let (header, header_size) = Header::from_bytes(slice)?;
 
     // Step 2: Extract payload bytes
     let payload_end = header_size + header.payload_size as usize;
-    if blob.len() < payload_end {
+    if slice.len() < payload_end {
         return Err(HideAndSeekError::InvalidHeader(
             "blob shorter than declared payload size".into(),
         ));
     }
-    let mut data = blob[header_size..payload_end].to_vec();
+    let mut data = slice[header_size..payload_end].to_vec();
 
     // Step 3: Decrypt if needed
     if header.encrypted {
@@ -91,7 +105,58 @@ pub fn recover_payload(
         data = compress::decompress(&data)?;
     }
 
-    Ok((header, data))
+    Ok((header, data, payload_end))
+}
+
+/// Parse all payload headers from a blob without decrypting.
+/// Returns a list of (header, offset, raw_entry_size) for each entry.
+pub fn list_payloads(blob: &[u8]) -> Vec<(Header, usize, usize)> {
+    let mut results = Vec::new();
+    let mut offset = 0;
+
+    while offset < blob.len() {
+        match Header::from_bytes(&blob[offset..]) {
+            Ok((header, header_size)) => {
+                let entry_size = header_size + header.payload_size as usize;
+                if offset + entry_size > blob.len() {
+                    break;
+                }
+                results.push((header, offset, entry_size));
+                offset += entry_size;
+            }
+            Err(_) => break,
+        }
+    }
+
+    results
+}
+
+/// Recover all payloads from a blob. Each encrypted payload needs a password.
+/// Returns a list of (header, decrypted_data).
+pub fn recover_all_payloads(
+    blob: &[u8],
+    password: Option<&str>,
+) -> Result<Vec<(Header, Vec<u8>)>, HideAndSeekError> {
+    let mut results = Vec::new();
+    let mut offset = 0;
+
+    while offset < blob.len() {
+        // Peek at the header to see if this entry needs a password
+        match Header::from_bytes(&blob[offset..]) {
+            Ok(_) => {}
+            Err(_) => break,
+        }
+
+        let (header, data, consumed) = recover_payload_at(blob, offset, password)?;
+        results.push((header, data));
+        offset += consumed;
+    }
+
+    if results.is_empty() {
+        return Err(HideAndSeekError::NoDataFound);
+    }
+
+    Ok(results)
 }
 
 #[cfg(test)]
@@ -169,5 +234,29 @@ mod tests {
         .unwrap();
         let result = recover_payload(&blob, Some("wrong"));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn multi_payload_round_trip() {
+        // Create two payloads and concatenate them
+        let entry1 = prepare_payload(b"first message", false, "", None, None, false).unwrap();
+        let entry2 =
+            prepare_payload(b"file data", true, "photo.png", None, None, false).unwrap();
+
+        let mut blob = entry1;
+        blob.extend_from_slice(&entry2);
+
+        // List should find both
+        let listed = list_payloads(&blob);
+        assert_eq!(listed.len(), 2);
+        assert!(!listed[0].0.is_file);
+        assert!(listed[1].0.is_file);
+        assert_eq!(listed[1].0.filename, "photo.png");
+
+        // Recover all
+        let recovered = recover_all_payloads(&blob, None).unwrap();
+        assert_eq!(recovered.len(), 2);
+        assert_eq!(recovered[0].1, b"first message");
+        assert_eq!(recovered[1].1, b"file data");
     }
 }

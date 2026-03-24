@@ -26,6 +26,7 @@ fn main() -> Result<()> {
         Command::Embed(args) => cmd_embed(args, verbosity),
         Command::Extract(args) => cmd_extract(args, verbosity),
         Command::Info(args) => cmd_info(args),
+        Command::Sanitize(args) => cmd_sanitize(args, verbosity),
     }
 }
 
@@ -78,8 +79,8 @@ fn cmd_embed(args: cli::EmbedArgs, verbosity: Verbosity) -> Result<()> {
         }
     }
 
-    // Prepare the payload blob (compress, encrypt, add header)
-    let blob = payload::prepare_payload(
+    // Prepare the new payload entry (compress, encrypt, add header)
+    let new_entry = payload::prepare_payload(
         &data,
         is_file,
         &filename,
@@ -87,6 +88,23 @@ fn cmd_embed(args: cli::EmbedArgs, verbosity: Verbosity) -> Result<()> {
         password.as_deref(),
         args.compress,
     )?;
+
+    // Check if the carrier already has hidden data; if so, append to it
+    let blob = if let Ok(existing_blob) = stego::extract(&args.input) {
+        // Verify existing blob has valid payloads
+        if !payload::list_payloads(&existing_blob).is_empty() {
+            let mut combined = existing_blob;
+            combined.extend_from_slice(&new_entry);
+            if verbosity == Verbosity::Verbose {
+                eprintln!("Appending to existing payload(s) in carrier");
+            }
+            combined
+        } else {
+            new_entry
+        }
+    } else {
+        new_entry
+    };
 
     if verbosity == Verbosity::Verbose {
         eprintln!("Blob size (after processing): {} bytes", blob.len());
@@ -120,55 +138,116 @@ fn cmd_extract(args: cli::ExtractArgs, verbosity: Verbosity) -> Result<()> {
         eprintln!("Extracted blob: {} bytes", blob.len());
     }
 
-    // Handle encryption
-    let encryption = args.encryption.map(EncryptionAlgorithm::from);
-    let password = get_password(args.password.as_deref(), encryption.is_some())?;
+    // Check if any payload in the blob is encrypted and we need a password
+    let payloads_info = payload::list_payloads(&blob);
+    let any_encrypted = payloads_info.iter().any(|(h, _, _)| h.encrypted);
 
-    // Recover the original payload
-    let (header, data) = payload::recover_payload(&blob, password.as_deref())
+    let password = if let Some(pw) = args.password {
+        Some(pw)
+    } else if any_encrypted {
+        let pw = rpassword::prompt_password("Enter password: ")
+            .with_context(|| "failed to read password")?;
+        if pw.is_empty() {
+            return Err(HideAndSeekError::PasswordRequired.into());
+        }
+        Some(pw)
+    } else {
+        None
+    };
+
+    // Recover all payloads
+    let all_payloads = payload::recover_all_payloads(&blob, password.as_deref())
         .with_context(|| "failed to recover payload (wrong password or corrupted data?)")?;
 
-    if verbosity == Verbosity::Verbose {
-        eprintln!("Payload type: {}", if header.is_file { "file" } else { "text" });
-        if !header.filename.is_empty() {
-            eprintln!("Original filename: {}", header.filename);
-        }
-        eprintln!("Recovered size: {} bytes", data.len());
-    }
+    let total = all_payloads.len();
 
-    // Output the data
-    if header.is_file {
-        let output_path = if let Some(ref out) = args.output {
-            out.clone()
-        } else if !header.filename.is_empty() {
-            Path::new(&header.filename).to_path_buf()
-        } else {
+    // If --index is specified, extract just that one
+    let to_extract: Vec<(usize, &header::Header, &[u8])> = if let Some(idx) = args.index {
+        if idx == 0 || idx > total {
             return Err(anyhow::anyhow!(
-                "Payload is a file but no output path specified. Use -o <path>."
+                "Invalid index {}. This file contains {} payload(s). Use --index 1..{}",
+                idx,
+                total,
+                total
             ));
-        };
-
-        fs::write(&output_path, &data)
-            .with_context(|| format!("failed to write output file: {}", output_path.display()))?;
-
-        if verbosity != Verbosity::Quiet {
-            println!(
-                "Successfully extracted file to: {}",
-                output_path.display()
-            );
         }
+        let (ref h, ref d) = all_payloads[idx - 1];
+        vec![(idx, h, d)]
     } else {
-        // Text payload — display to stdout
-        if let Some(ref out) = args.output {
-            fs::write(out, &data)
-                .with_context(|| format!("failed to write output: {}", out.display()))?;
+        all_payloads
+            .iter()
+            .enumerate()
+            .map(|(i, (h, d))| (i + 1, h, d.as_slice()))
+            .collect()
+    };
+
+    for (idx, header, data) in &to_extract {
+        if verbosity == Verbosity::Verbose {
+            eprintln!(
+                "[Payload {}] type: {}, size: {} bytes",
+                idx,
+                if header.is_file { "file" } else { "text" },
+                data.len()
+            );
+            if !header.filename.is_empty() {
+                eprintln!("[Payload {}] filename: {}", idx, header.filename);
+            }
+        }
+
+        if header.is_file {
+            let output_path = if let Some(ref out) = args.output {
+                if total > 1 && args.index.is_none() {
+                    // Multiple payloads, no specific index: add index suffix
+                    let stem = out
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("output");
+                    let ext = out
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("");
+                    let parent = out.parent().unwrap_or(Path::new("."));
+                    if ext.is_empty() {
+                        parent.join(format!("{}_{}", stem, idx))
+                    } else {
+                        parent.join(format!("{}_{}.{}", stem, idx, ext))
+                    }
+                } else {
+                    out.clone()
+                }
+            } else if !header.filename.is_empty() {
+                Path::new(&header.filename).to_path_buf()
+            } else {
+                return Err(anyhow::anyhow!(
+                    "Payload {} is a file but no output path specified. Use -o <path>.",
+                    idx
+                ));
+            };
+
+            fs::write(&output_path, data)
+                .with_context(|| format!("failed to write output file: {}", output_path.display()))?;
+
             if verbosity != Verbosity::Quiet {
-                println!("Successfully extracted text to: {}", out.display());
+                println!(
+                    "Successfully extracted file to: {}",
+                    output_path.display()
+                );
             }
         } else {
-            // Print text directly to stdout
-            std::io::stdout().write_all(&data)?;
-            std::io::stdout().write_all(b"\n")?;
+            // Text payload
+            if let Some(ref out) = args.output {
+                fs::write(out, data)
+                    .with_context(|| format!("failed to write output: {}", out.display()))?;
+                if verbosity != Verbosity::Quiet {
+                    println!("Successfully extracted text to: {}", out.display());
+                }
+            } else {
+                if total > 1 {
+                    print!("[Payload {}] ", idx);
+                }
+                std::io::stdout().write_all(data)?;
+                std::io::stdout().write_all(b"\n")?;
+            }
         }
     }
 
@@ -177,6 +256,23 @@ fn cmd_extract(args: cli::ExtractArgs, verbosity: Verbosity) -> Result<()> {
 
 fn cmd_info(args: cli::InfoArgs) -> Result<()> {
     info::show_info(&args.input).with_context(|| "failed to read carrier info")?;
+    Ok(())
+}
+
+fn cmd_sanitize(args: cli::SanitizeArgs, verbosity: Verbosity) -> Result<()> {
+    let output = args.output.as_ref().unwrap_or(&args.input);
+
+    let removed = stego::sanitize(&args.input, output)
+        .with_context(|| "failed to sanitize file")?;
+
+    if verbosity != Verbosity::Quiet {
+        if removed {
+            println!("Sanitized: hidden data removed from {}", output.display());
+        } else {
+            println!("No hidden data detected in {}", args.input.display());
+        }
+    }
+
     Ok(())
 }
 
