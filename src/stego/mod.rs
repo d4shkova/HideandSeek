@@ -100,3 +100,52 @@ pub fn extract(input: &Path) -> Result<Vec<u8>, HideAndSeekError> {
         CarrierFormat::Mp3 => mp3::extract(input),
     }
 }
+
+/// Sanitize a carrier file by removing any hidden data.
+/// For append-based formats (JPG/MP3) this truncates after the real data end.
+/// For LSB-based formats (PNG/BMP/WAV) this zeroes the LSBs of every sample.
+pub fn sanitize(input: &Path, output: &Path) -> Result<bool, HideAndSeekError> {
+    let format = detect_format(input)?;
+    match format {
+        CarrierFormat::Jpg => {
+            let file_data = std::fs::read(input)?;
+            let eoi_pos = jpg::jpeg_data_end(&file_data).ok_or_else(|| {
+                HideAndSeekError::UnsupportedFormat("no JPEG EOI marker found".into())
+            })?;
+            if eoi_pos < file_data.len() {
+                std::fs::write(output, &file_data[..eoi_pos])?;
+                Ok(true)
+            } else {
+                // No appended data — copy as-is
+                if input != output {
+                    std::fs::copy(input, output)?;
+                }
+                Ok(false)
+            }
+        }
+        CarrierFormat::Mp3 => {
+            let file_data = std::fs::read(input)?;
+            let audio_end = mp3::audio_data_end(&file_data);
+            if audio_end == 0 {
+                return Err(HideAndSeekError::UnsupportedFormat(
+                    "could not find valid MP3 frames".into(),
+                ));
+            }
+            if audio_end < file_data.len() {
+                std::fs::write(output, &file_data[..audio_end])?;
+                Ok(true)
+            } else {
+                if input != output {
+                    std::fs::copy(input, output)?;
+                }
+                Ok(false)
+            }
+        }
+        CarrierFormat::Png | CarrierFormat::Bmp => {
+            lsb::sanitize_image(input, output)
+        }
+        CarrierFormat::Wav => {
+            wav::sanitize(input, output)
+        }
+    }
+}

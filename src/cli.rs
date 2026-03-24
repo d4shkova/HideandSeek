@@ -39,6 +39,8 @@ pub enum Command {
     Extract(ExtractArgs),
     /// Show information about a carrier file (capacity, hidden data presence)
     Info(InfoArgs),
+    /// Remove any hidden data from a file, restoring it to a clean state
+    Sanitize(SanitizeArgs),
 }
 
 #[derive(clap::Args)]
@@ -89,6 +91,10 @@ pub struct ExtractArgs {
     /// Output file path (optional for text payloads; displayed to stdout if omitted)
     #[arg(short, long)]
     pub output: Option<PathBuf>,
+
+    /// Extract payload at this index when multiple payloads exist (1-based, default: all)
+    #[arg(long)]
+    pub index: Option<usize>,
 }
 
 #[derive(clap::Args)]
@@ -96,6 +102,17 @@ pub struct InfoArgs {
     /// File to inspect
     #[arg(short, long)]
     pub input: PathBuf,
+}
+
+#[derive(clap::Args)]
+pub struct SanitizeArgs {
+    /// Input file to sanitize
+    #[arg(short, long)]
+    pub input: PathBuf,
+
+    /// Output file path (defaults to overwriting the input file)
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

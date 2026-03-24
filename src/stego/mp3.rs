@@ -151,6 +151,12 @@ pub fn embed(input: &Path, output: &Path, data: &[u8]) -> Result<(), HideAndSeek
     Ok(())
 }
 
+/// Return the byte offset of the end of valid MP3 audio frame data.
+/// Used by the sanitize command.
+pub fn audio_data_end(data: &[u8]) -> usize {
+    find_audio_end(data)
+}
+
 pub fn extract(input: &Path) -> Result<Vec<u8>, HideAndSeekError> {
     let file_data = std::fs::read(input)?;
 

@@ -109,3 +109,22 @@ pub fn extract_image(path: &Path) -> Result<Vec<u8>, HideAndSeekError> {
 
     Ok(data)
 }
+
+/// Sanitize an image by zeroing all LSBs, removing any hidden data.
+/// Returns Ok(true) if hidden data was detected and removed, Ok(false) otherwise.
+pub fn sanitize_image(input: &Path, output: &Path) -> Result<bool, HideAndSeekError> {
+    let img = ImageReader::open(input)?.decode()?;
+    let mut rgba_img = img.to_rgba8();
+
+    // Check if there might be hidden data by trying to extract
+    let had_data = extract_image(input).is_ok();
+
+    // Zero all LSBs
+    let pixels = rgba_img.as_flat_samples_mut();
+    for sample in pixels.samples.iter_mut() {
+        *sample &= 0xFE;
+    }
+
+    DynamicImage::ImageRgba8(rgba_img).save(output)?;
+    Ok(had_data)
+}
