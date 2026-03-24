@@ -5,7 +5,18 @@ use std::path::PathBuf;
 #[command(
     name = "hideandseek",
     about = "A steganography tool for embedding and extracting hidden data in images and audio files",
-    version
+    version,
+    after_long_help = "\
+Common flags (per subcommand):
+  -i, --input <FILE>         Input carrier file (embed/extract/info)
+  -o, --output <FILE>        Output file path (embed/extract)
+  -m, --message <TEXT>        Text message to embed (embed only)
+  -f, --file <FILE>           File to embed (embed only)
+  -e, --encryption <ALG>     Encryption: aes256, chacha20, xchacha20
+  -p, --password <PASS>      Password for encryption/decryption
+      --compress              Compress payload before embedding
+
+Run `hideandseek <command> --help` for full details on each subcommand."
 )]
 pub struct Cli {
     #[command(subcommand)]
