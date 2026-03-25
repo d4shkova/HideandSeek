@@ -1,3 +1,4 @@
+mod analyze;
 mod cli;
 mod compress;
 mod crypto;
@@ -27,6 +28,7 @@ fn main() -> Result<()> {
         Command::Extract(args) => cmd_extract(args, verbosity),
         Command::Info(args) => cmd_info(args),
         Command::Sanitize(args) => cmd_sanitize(args, verbosity),
+        Command::Analyze(args) => cmd_analyze(args, verbosity),
     }
 }
 
@@ -291,6 +293,51 @@ fn cmd_sanitize(args: cli::SanitizeArgs, verbosity: Verbosity) -> Result<()> {
         } else {
             println!("No hidden data detected in {}", args.input.display());
         }
+    }
+
+    Ok(())
+}
+
+fn cmd_analyze(args: cli::AnalyzeArgs, verbosity: Verbosity) -> Result<()> {
+    let findings = analyze::analyze(&args.input)
+        .with_context(|| format!("failed to analyze {}", args.input.display()))?;
+
+    if let Some(extract_idx) = args.extract {
+        // Extraction mode
+        let finding_idx = analyze::get_extractable_finding(&findings, extract_idx)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "No extractable finding #{}. Run without --extract to see available findings.",
+                    extract_idx
+                )
+            })?;
+
+        let data = findings[finding_idx]
+            .extractable
+            .as_ref()
+            .expect("finding was marked extractable");
+
+        let output = args.output.ok_or_else(|| {
+            anyhow::anyhow!("--output (-o) is required when using --extract")
+        })?;
+
+        fs::write(&output, data)
+            .with_context(|| format!("failed to write extracted data to {}", output.display()))?;
+
+        if verbosity != Verbosity::Quiet {
+            println!(
+                "Extracted finding #{} ({} bytes) to {}",
+                extract_idx,
+                data.len(),
+                output.display()
+            );
+            if let Some(ref hint) = findings[finding_idx].extract_hint {
+                println!("Note: {}", hint);
+            }
+        }
+    } else {
+        // Analysis/report mode
+        analyze::print_report(&args.input, &findings);
     }
 
     Ok(())
