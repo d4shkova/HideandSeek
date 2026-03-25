@@ -24,14 +24,30 @@ pub fn prepare_payload(
     let mut nonce = Vec::new();
     let mut salt = Vec::new();
     let mut encryption_algo: u8 = 0;
+    // When encrypting, the filename is included inside the encrypted blob
+    // so it is not exposed in the plaintext header.
+    let header_filename;
 
     if let Some(algo) = encryption {
         let pw = password.ok_or(HideAndSeekError::PasswordRequired)?;
+
+        // Prepend the filename (length-prefixed) to the data before encrypting
+        let fname_bytes = filename.as_bytes();
+        let mut with_name =
+            Vec::with_capacity(2 + fname_bytes.len() + processed.len());
+        with_name.extend_from_slice(&(fname_bytes.len() as u16).to_be_bytes());
+        with_name.extend_from_slice(fname_bytes);
+        with_name.extend_from_slice(&processed);
+        processed = with_name;
+
         salt = crypto::kdf::generate_salt();
         let key = crypto::kdf::derive_key(pw.as_bytes(), &salt)?;
         nonce = crypto::cipher::generate_nonce(algo);
         processed = crypto::cipher::encrypt(algo, &key, &nonce, &processed)?;
         encryption_algo = algo.to_u8();
+        header_filename = String::new(); // filename is hidden inside encrypted data
+    } else {
+        header_filename = filename.to_string();
     }
 
     // Step 3: Build header
@@ -40,7 +56,7 @@ pub fn prepare_payload(
         encrypted: encryption.is_some(),
         is_file,
         encryption_algo,
-        filename: filename.to_string(),
+        filename: header_filename,
         payload_size: processed.len() as u64,
         nonce,
         salt,
@@ -76,7 +92,7 @@ fn recover_payload_at(
     let slice = &blob[offset..];
 
     // Step 1: Parse header
-    let (header, header_size) = Header::from_bytes(slice)?;
+    let (mut header, header_size) = Header::from_bytes(slice)?;
 
     // Step 2: Extract payload bytes
     let payload_end = header_size + header.payload_size as usize;
@@ -98,6 +114,19 @@ fn recover_payload_at(
         let pw = password.ok_or(HideAndSeekError::PasswordRequired)?;
         let key = crypto::kdf::derive_key(pw.as_bytes(), &header.salt)?;
         data = crypto::cipher::decrypt(algo, &key, &header.nonce, &data)?;
+
+        // The filename is stored inside the encrypted blob (length-prefixed).
+        // Extract it and restore it onto the header.
+        if data.len() >= 2 {
+            let fname_len =
+                u16::from_be_bytes([data[0], data[1]]) as usize;
+            if data.len() >= 2 + fname_len {
+                let fname = String::from_utf8(data[2..2 + fname_len].to_vec())
+                    .unwrap_or_default();
+                header.filename = fname;
+                data = data[2 + fname_len..].to_vec();
+            }
+        }
     }
 
     // Step 4: Decompress if needed

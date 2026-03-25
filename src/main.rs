@@ -196,24 +196,44 @@ fn cmd_extract(args: cli::ExtractArgs, verbosity: Verbosity) -> Result<()> {
 
         if header.is_file {
             let output_path = if let Some(ref out) = args.output {
-                if total > 1 && args.index.is_none() {
-                    // Multiple payloads, no specific index: add index suffix
-                    let stem = out
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("output");
-                    let ext = out
+                // If user-provided output has no extension, infer it from the
+                // embedded filename so the extracted file gets the correct type.
+                let user_ext = out
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("");
+                let resolved = if user_ext.is_empty() && !header.filename.is_empty() {
+                    let embedded_ext = Path::new(&header.filename)
                         .extension()
                         .and_then(|e| e.to_str())
                         .unwrap_or("");
-                    let parent = out.parent().unwrap_or(Path::new("."));
+                    if embedded_ext.is_empty() {
+                        out.clone()
+                    } else {
+                        out.with_extension(embedded_ext)
+                    }
+                } else {
+                    out.clone()
+                };
+
+                if total > 1 && args.index.is_none() {
+                    // Multiple payloads, no specific index: add index suffix
+                    let stem = resolved
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("output");
+                    let ext = resolved
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("");
+                    let parent = resolved.parent().unwrap_or(Path::new("."));
                     if ext.is_empty() {
                         parent.join(format!("{}_{}", stem, idx))
                     } else {
                         parent.join(format!("{}_{}.{}", stem, idx, ext))
                     }
                 } else {
-                    out.clone()
+                    resolved
                 }
             } else if !header.filename.is_empty() {
                 Path::new(&header.filename).to_path_buf()
