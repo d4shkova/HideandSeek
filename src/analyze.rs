@@ -120,107 +120,123 @@ fn check_hideandseek(path: &Path, findings: &mut Vec<Finding>) {
 
 // ── DeepSound detection (WAV) ───────────────────────────────────────────────
 
-/// DeepSound embeds a header starting with magic bytes "DSCF" inside the
-/// audio sample data.  The encoding stores bits in the lower bits of PCM
-/// samples.  We try all three quality modes (low=2, normal=4, high=8).
+/// DeepSound 2.0 embeds a header starting with magic bytes "DSCF" inside the
+/// WAV audio sample data.  The DSCF header is always encoded using the
+/// "normal" quality scheme regardless of the payload's actual mode.
+///
+/// Encoding schemes (from deepsound2john.py / DeepSound source):
+///   Low    (mode=2): every other byte carries data directly  → buf[::2]
+///   Normal (mode=4): 4 bytes → 1 byte via lower nibbles      → (buf[i]&0xF)<<4 | (buf[i+2]&0xF)
+///   High   (mode=8): 8 bytes → 1 byte via lower 2 bits       → (buf[i]&3)<<6 | ...
+///
+/// Header structure (26 decoded bytes):
+///   [0..4]  "DSCF" magic
+///   [4]     mode byte (0x02=low, 0x04=normal, 0x08=high)
+///   [5]     encryption flag (0x00=none, 0x01=AES-256-ECB)
+///   [6..26] SHA-1 hash of the AES key (for password verification)
 fn check_deepsound(data: &[u8], findings: &mut Vec<Finding>) {
-    // Parse WAV to get raw sample bytes
     let samples = match parse_wav_samples_raw(data) {
         Some(s) => s,
         None => return,
     };
 
-    // DeepSound quality modes: how many sample bytes per data bit
-    for &mode in &[2u8, 4, 8] {
+    // The DSCF header is always encoded using normal-mode, but we also try
+    // low and high modes for robustness.
+    for &mode in &[4u8, 2, 8] {
         if let Some(header) = try_deepsound_decode(&samples, mode) {
-            let encrypted = if header.len() > 5 { header[5] } else { 0 };
-            let enc_str = if encrypted != 0 {
-                " (password-protected, AES-256)"
-            } else {
-                " (no password)"
-            };
-            let mode_name = match mode {
+            let actual_mode = if header.len() > 4 { header[4] } else { mode };
+            let encrypted = if header.len() > 5 { header[5] != 0 } else { false };
+            let mode_name = match actual_mode {
                 2 => "low",
                 4 => "normal",
-                _ => "high",
+                8 => "high",
+                _ => "unknown",
+            };
+            let enc_str = if encrypted {
+                " (password-protected, AES-256-ECB with SHA-1 key hash)"
+            } else {
+                " (no password)"
             };
             findings.push(Finding {
                 severity: Severity::High,
                 description: format!(
                     "DeepSound 2.0 payload detected — quality: {}, encrypted: {}{}",
-                    mode_name,
-                    encrypted != 0,
-                    enc_str
+                    mode_name, encrypted, enc_str
                 ),
                 extractable: None,
                 extract_hint: Some(
-                    "Use DeepSound application to extract, or deepsound2john for hash recovery"
+                    "Use DeepSound application to extract, or deepsound2john + John the Ripper for password recovery"
                         .into(),
                 ),
             });
-            return; // Only report the first matching mode
+            return;
         }
     }
 }
 
-/// Try to decode the DeepSound DSCF header at a given quality mode.
-/// Returns the decoded header bytes if the magic matches.
+/// Decode the DeepSound DSCF header using the correct nibble/bit scheme
+/// from the actual DeepSound source code.
 fn try_deepsound_decode(samples: &[u8], mode: u8) -> Option<Vec<u8>> {
-    // We need at least enough samples to decode ~26 bytes of header
-    // (4 magic + 1 mode + 1 encryption flag + 20 SHA-1 hash)
-    let header_len = 26;
-    let bits_per_sample_byte = match mode {
-        2 => 1, // low: 1 bit per 2 sample bytes (every other byte)
-        4 => 2, // normal: 2 bits per 4 sample bytes (lower nibble approach)
-        8 => 1, // high: 1 bit per 8 sample bytes
-        _ => return None,
-    };
+    let header_len = 26; // 4 magic + 1 mode + 1 enc flag + 20 SHA-1
 
-    let samples_needed = header_len * 8 / bits_per_sample_byte * (mode as usize);
-    if samples.len() < samples_needed {
+    // Calculate how many raw sample bytes we need
+    let raw_needed = header_len * (mode as usize);
+    if samples.len() < raw_needed {
         return None;
     }
 
-    let mut decoded = vec![0u8; header_len];
-
-    match mode {
+    let raw = &samples[..raw_needed];
+    let decoded = match mode {
         2 => {
-            // Low quality: 1 data bit per 2 sample bytes (LSB of every other sample)
-            for i in 0..(header_len * 8) {
-                let sample_idx = i * 2;
-                if sample_idx >= samples.len() {
-                    return None;
+            // Low: every other byte is data → raw[::2]
+            let mut out = Vec::with_capacity(header_len);
+            for i in (0..raw.len()).step_by(2) {
+                out.push(raw[i]);
+                if out.len() >= header_len {
+                    break;
                 }
-                let bit = samples[sample_idx] & 1;
-                decoded[i / 8] |= bit << (i % 8);
             }
+            out
         }
         4 => {
-            // Normal quality: lower 2 bits from every 4th sample byte
-            for i in 0..(header_len * 8) {
-                let sample_idx = i * 4;
-                if sample_idx >= samples.len() {
-                    return None;
+            // Normal: 4 raw bytes → 1 decoded byte via lower nibbles
+            // decoded[j] = (raw[i] & 0x0F) << 4 | (raw[i+2] & 0x0F)
+            let mut out = Vec::with_capacity(header_len);
+            for i in (0..raw.len()).step_by(4) {
+                if i + 2 >= raw.len() {
+                    break;
                 }
-                let bit = samples[sample_idx] & 1;
-                decoded[i / 8] |= bit << (i % 8);
+                let hi = (raw[i] & 0x0F) << 4;
+                let lo = raw[i + 2] & 0x0F;
+                out.push(hi | lo);
+                if out.len() >= header_len {
+                    break;
+                }
             }
+            out
         }
         8 => {
-            // High quality: 1 data bit per 8 sample bytes
-            for i in 0..(header_len * 8) {
-                let sample_idx = i * 8;
-                if sample_idx >= samples.len() {
-                    return None;
+            // High: 8 raw bytes → 1 decoded byte via lower 2 bits
+            // decoded[j] = (raw[i]&3)<<6 | (raw[i+2]&3)<<4 | (raw[i+4]&3)<<2 | (raw[i+6]&3)
+            let mut out = Vec::with_capacity(header_len);
+            for i in (0..raw.len()).step_by(8) {
+                if i + 6 >= raw.len() {
+                    break;
                 }
-                let bit = samples[sample_idx] & 1;
-                decoded[i / 8] |= bit << (i % 8);
+                let b = ((raw[i] & 3) << 6)
+                    | ((raw[i + 2] & 3) << 4)
+                    | ((raw[i + 4] & 3) << 2)
+                    | (raw[i + 6] & 3);
+                out.push(b);
+                if out.len() >= header_len {
+                    break;
+                }
             }
+            out
         }
         _ => return None,
-    }
+    };
 
-    // Check for DSCF magic
     if decoded.len() >= 4 && &decoded[0..4] == b"DSCF" {
         Some(decoded)
     } else {
