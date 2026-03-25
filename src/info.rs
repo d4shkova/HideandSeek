@@ -40,7 +40,9 @@ pub fn show_info(path: &Path) -> Result<(), HideAndSeekError> {
                     "Payload type: {}",
                     if header.is_file { "File" } else { "Text" }
                 );
-                if !header.filename.is_empty() {
+                if header.encrypted && header.filename.is_empty() && header.is_file {
+                    println!("Original filename: [encrypted]");
+                } else if !header.filename.is_empty() {
                     println!("Original filename: {}", header.filename);
                 }
                 println!("Payload size: {} bytes", header.payload_size);

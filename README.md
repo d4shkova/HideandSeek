@@ -27,6 +27,7 @@ A powerful CLI steganography tool for embedding and extracting hidden data in im
   - [Extract](#extract)
   - [Info](#info)
   - [Sanitize](#sanitize)
+  - [Analyze](#analyze)
 - [Examples](#examples)
   - [Basic Text Hiding](#basic-text-hiding)
   - [Hiding a File](#hiding-a-file)
@@ -35,6 +36,7 @@ A powerful CLI steganography tool for embedding and extracting hidden data in im
   - [Multi-Payload Embedding](#multi-payload-embedding)
   - [Inspecting a File](#inspecting-a-file)
   - [Sanitizing a File](#sanitizing-a-file)
+  - [Forensic Analysis](#forensic-analysis)
 - [Supported Formats](#supported-formats)
 - [Encryption Details](#encryption-details)
 - [Building from Source (Release)](#building-from-source-release)
@@ -285,6 +287,24 @@ hideandseek sanitize -i <FILE> [-o <OUTPUT>]
 | `-i, --input <FILE>` | File to sanitize (required) |
 | `-o, --output <FILE>` | Output path (overwrites input if omitted) |
 
+### Analyze
+
+Perform forensic analysis on a file to detect steganography from any tool — not just HideandSeek.
+
+```
+hideandseek analyze -i <FILE> [--extract <N>] [-o <OUTPUT>]
+```
+
+| Flag | Description |
+|------|-------------|
+| `-i, --input <FILE>` | File to analyze (required) |
+| `--extract <N>` | Extract a specific finding by its index (from the analysis report) |
+| `-o, --output <FILE>` | Output file path for extracted data |
+
+Detects signatures from: HideandSeek, OpenStego, DeepSound, SilentEye, steghide, and other common steganography tools. Also checks for appended data, suspicious LSB patterns, and metadata anomalies.
+
+> **Note:** Unlike `info`, which only detects HideandSeek payloads, `analyze` is a general-purpose forensic scanner that looks for steganographic artifacts from many tools.
+
 ### Global Flags
 
 | Flag | Description |
@@ -440,6 +460,34 @@ Verify the file is clean:
 ```bash
 hideandseek info -i clean.png
 # No hidden data detected
+```
+
+### Forensic Analysis
+
+Scan a file for steganographic content from any tool:
+
+```bash
+hideandseek analyze -i suspicious_image.png
+```
+
+Example output:
+
+```
+Analyzing: suspicious_image.png
+
+[HIGH] DeepSound 2.0 payload detected — quality: normal, encrypted: true (password-protected, AES-256-ECB with SHA-1 key hash)
+  → Use DeepSound application to extract, or deepsound2john + John the Ripper for password recovery
+
+[MEDIUM] Appended data detected after PNG IEND marker (2,048 bytes)
+  → Extractable (use --extract N)
+
+[LOW] LSB plane shows non-random patterns in red channel
+```
+
+Extract a detected finding:
+
+```bash
+hideandseek analyze -i suspicious_image.png --extract 2 -o appended_data.bin
 ```
 
 ---

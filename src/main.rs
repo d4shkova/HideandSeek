@@ -1,3 +1,4 @@
+mod analyze;
 mod cli;
 mod compress;
 mod crypto;
@@ -27,6 +28,7 @@ fn main() -> Result<()> {
         Command::Extract(args) => cmd_extract(args, verbosity),
         Command::Info(args) => cmd_info(args),
         Command::Sanitize(args) => cmd_sanitize(args, verbosity),
+        Command::Analyze(args) => cmd_analyze(args, verbosity),
     }
 }
 
@@ -196,24 +198,44 @@ fn cmd_extract(args: cli::ExtractArgs, verbosity: Verbosity) -> Result<()> {
 
         if header.is_file {
             let output_path = if let Some(ref out) = args.output {
-                if total > 1 && args.index.is_none() {
-                    // Multiple payloads, no specific index: add index suffix
-                    let stem = out
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("output");
-                    let ext = out
+                // If user-provided output has no extension, infer it from the
+                // embedded filename so the extracted file gets the correct type.
+                let user_ext = out
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("");
+                let resolved = if user_ext.is_empty() && !header.filename.is_empty() {
+                    let embedded_ext = Path::new(&header.filename)
                         .extension()
                         .and_then(|e| e.to_str())
                         .unwrap_or("");
-                    let parent = out.parent().unwrap_or(Path::new("."));
+                    if embedded_ext.is_empty() {
+                        out.clone()
+                    } else {
+                        out.with_extension(embedded_ext)
+                    }
+                } else {
+                    out.clone()
+                };
+
+                if total > 1 && args.index.is_none() {
+                    // Multiple payloads, no specific index: add index suffix
+                    let stem = resolved
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("output");
+                    let ext = resolved
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("");
+                    let parent = resolved.parent().unwrap_or(Path::new("."));
                     if ext.is_empty() {
                         parent.join(format!("{}_{}", stem, idx))
                     } else {
                         parent.join(format!("{}_{}.{}", stem, idx, ext))
                     }
                 } else {
-                    out.clone()
+                    resolved
                 }
             } else if !header.filename.is_empty() {
                 Path::new(&header.filename).to_path_buf()
@@ -271,6 +293,51 @@ fn cmd_sanitize(args: cli::SanitizeArgs, verbosity: Verbosity) -> Result<()> {
         } else {
             println!("No hidden data detected in {}", args.input.display());
         }
+    }
+
+    Ok(())
+}
+
+fn cmd_analyze(args: cli::AnalyzeArgs, verbosity: Verbosity) -> Result<()> {
+    let findings = analyze::analyze(&args.input)
+        .with_context(|| format!("failed to analyze {}", args.input.display()))?;
+
+    if let Some(extract_idx) = args.extract {
+        // Extraction mode
+        let finding_idx = analyze::get_extractable_finding(&findings, extract_idx)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "No extractable finding #{}. Run without --extract to see available findings.",
+                    extract_idx
+                )
+            })?;
+
+        let data = findings[finding_idx]
+            .extractable
+            .as_ref()
+            .expect("finding was marked extractable");
+
+        let output = args.output.ok_or_else(|| {
+            anyhow::anyhow!("--output (-o) is required when using --extract")
+        })?;
+
+        fs::write(&output, data)
+            .with_context(|| format!("failed to write extracted data to {}", output.display()))?;
+
+        if verbosity != Verbosity::Quiet {
+            println!(
+                "Extracted finding #{} ({} bytes) to {}",
+                extract_idx,
+                data.len(),
+                output.display()
+            );
+            if let Some(ref hint) = findings[finding_idx].extract_hint {
+                println!("Note: {}", hint);
+            }
+        }
+    } else {
+        // Analysis/report mode
+        analyze::print_report(&args.input, &findings);
     }
 
     Ok(())

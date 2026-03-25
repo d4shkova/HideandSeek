@@ -41,6 +41,8 @@ pub enum Command {
     Info(InfoArgs),
     /// Remove any hidden data from a file, restoring it to a clean state
     Sanitize(SanitizeArgs),
+    /// Analyze a file for signs of steganography from any tool (forensic scanner)
+    Analyze(AnalyzeArgs),
 }
 
 #[derive(clap::Args)]
@@ -111,6 +113,21 @@ pub struct SanitizeArgs {
     pub input: PathBuf,
 
     /// Output file path (defaults to overwriting the input file)
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct AnalyzeArgs {
+    /// File to analyze for hidden steganographic content
+    #[arg(short, long)]
+    pub input: PathBuf,
+
+    /// Extract a specific finding by its index (from the analysis report)
+    #[arg(long)]
+    pub extract: Option<usize>,
+
+    /// Output file path for extracted data
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 }
