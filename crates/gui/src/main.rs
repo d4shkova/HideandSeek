@@ -3,11 +3,14 @@
 
 mod commands;
 mod session;
+mod store;
+mod vault;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use session::Session;
+use store::Store;
 use tauri::{DragDropEvent, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 fn main() {
@@ -38,6 +41,21 @@ fn main() {
             commands::save_finding,
             commands::sanitize,
             commands::clear_session,
+            commands::load_settings,
+            commands::save_settings,
+            commands::list_history,
+            commands::clear_history,
+            commands::vault_status,
+            commands::vault_create,
+            commands::vault_unlock,
+            commands::vault_lock,
+            commands::vault_add,
+            commands::vault_open,
+            commands::vault_password,
+            commands::vault_export,
+            commands::vault_remove,
+            commands::vault_change_password,
+            commands::vault_destroy,
         ])
         .on_window_event(|window, event| {
             let WindowEvent::DragDrop(event) = event else {
@@ -62,6 +80,8 @@ fn main() {
             }
         })
         .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            app.manage(Mutex::new(Store::load(dir)));
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("HideandSeek")
                 .inner_size(1360.0, 910.0)

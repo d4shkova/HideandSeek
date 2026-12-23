@@ -54,7 +54,7 @@ impl CarrierFormat {
         matches!(self, Self::Png | Self::Bmp | Self::Jpg)
     }
 
-    fn from_extension(path: &Path) -> Option<Self> {
+    pub fn from_extension(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_lowercase();
         [Self::Png, Self::Bmp, Self::Jpg, Self::Wav, Self::Mp3]
             .into_iter()

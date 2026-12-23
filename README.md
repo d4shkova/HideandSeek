@@ -110,6 +110,9 @@ Open or drop in an image or audio file, then pick a screen:
 - **Seek / Extract**: list what is inside a file, unlock it, then copy or save it.
 - **Steganalysis**: look for data hidden by any tool.
 - **Clean File**: save a copy with hidden data destroyed.
+- **Stego Vault**: keep finished files on this computer, encrypted behind a master password, with a note and the file's own password if you like. A forgotten master password cannot be recovered.
+- **History**: what you did to which file. Forgotten when the app closes unless you choose to keep it. Files opened from the vault are left out.
+- **Settings**: default encryption and compression, when the vault locks itself, whether to keep history, and changing the master password or deleting the vault.
 
 The original file is never changed unless you choose to save over it.
 
@@ -118,7 +121,9 @@ How it is locked down:
 - Works entirely offline; the window's content policy blocks all network access.
 - The window cannot read or write files itself. It can only ask the Rust backend for a fixed list of actions, on files you picked in a system dialog or dropped in.
 - Recovered files stay in the backend until you save them. Messages are shown as plain text only.
-- Nothing is written to disk except files you save. **Clear session** forgets the open file and everything revealed.
+- Nothing is written to disk except files you save, the encrypted vault if you create one, settings you change, and history if you turn on keeping it. (On Linux the web view also creates a few housekeeping files, with nothing about you or your files in them.) Kept history is not encrypted and includes file names, but never passwords, messages or folder locations.
+- The vault uses XChaCha20-Poly1305 with a random key, itself locked by your master password through Argon2id. Names, notes and passwords are encrypted too; only the number of files and their sizes can be seen.
+- **Clear session** forgets the open file and everything revealed, locks the vault, and clears history unless you keep it.
 
 ---
 

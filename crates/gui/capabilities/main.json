@@ -19,6 +19,21 @@
     "allow-analyze",
     "allow-save-finding",
     "allow-sanitize",
-    "allow-clear-session"
+    "allow-clear-session",
+    "allow-load-settings",
+    "allow-save-settings",
+    "allow-list-history",
+    "allow-clear-history",
+    "allow-vault-status",
+    "allow-vault-create",
+    "allow-vault-unlock",
+    "allow-vault-lock",
+    "allow-vault-add",
+    "allow-vault-open",
+    "allow-vault-password",
+    "allow-vault-export",
+    "allow-vault-remove",
+    "allow-vault-change-password",
+    "allow-vault-destroy"
   ]
 }

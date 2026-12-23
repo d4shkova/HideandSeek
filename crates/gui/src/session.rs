@@ -39,10 +39,12 @@ pub struct Encoded {
 pub struct OpenCarrier {
     pub path: PathBuf,
     pub carrier: Carrier,
+    /// Came out of the vault, so its name must not end up in the history.
+    pub from_vault: bool,
 }
 
-pub fn lock(session: &Mutex<Session>) -> MutexGuard<'_, Session> {
-    session.lock().unwrap_or_else(|e| e.into_inner())
+pub fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Session {
@@ -94,8 +96,21 @@ pub struct PayloadView {
 impl OpenCarrier {
     pub fn load(path: PathBuf) -> Result<(Self, CarrierView), HideAndSeekError> {
         let carrier = Carrier::open(&path)?;
+        Self::new(path, carrier, false)
+    }
+
+    pub fn new(
+        path: PathBuf,
+        carrier: Carrier,
+        from_vault: bool,
+    ) -> Result<(Self, CarrierView), HideAndSeekError> {
         let view = view(&path, &carrier)?;
-        Ok((Self { path, carrier }, view))
+        let open = Self {
+            path,
+            carrier,
+            from_vault,
+        };
+        Ok((open, view))
     }
 }
 

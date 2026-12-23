@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use hideandseek_core::analyze::{self as analysis, Severity};
 use hideandseek_core::fsutil::{safe_filename, unused_path, write_atomic};
 use hideandseek_core::payload::{Protection, Secret};
-use hideandseek_core::{EncryptionAlgorithm, HideAndSeekError, Zeroizing};
+use hideandseek_core::{Carrier, CarrierFormat, EncryptionAlgorithm, HideAndSeekError, Zeroizing};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
@@ -17,8 +17,11 @@ use crate::session::{
     self, display_name, lock, suggested_name, CarrierView, EncodeView, Encoded, OpenCarrier,
     Reveal, Session,
 };
+use crate::store::{now, Action, Event, Settings, Store};
+use crate::vault::{self, Vault};
 
 type Shared<'a> = State<'a, Mutex<Session>>;
+type Stored<'a> = State<'a, Mutex<Store>>;
 type Reply<T> = Result<T, String>;
 
 const MEDIA: &[&str] = &["png", "bmp", "jpg", "jpeg", "wav", "mp3"];
@@ -29,6 +32,17 @@ fn text(e: impl Into<HideAndSeekError>) -> String {
 
 fn dialog(app: &AppHandle, window: &WebviewWindow) -> FileDialogBuilder<tauri::Wry> {
     app.dialog().file().set_parent(window)
+}
+
+/// Add to the history, unless the file came from the vault.
+fn record(store: &Mutex<Store>, open: &OpenCarrier, action: Action, file: String, detail: String) {
+    if !open.from_vault {
+        lock(store).record(action, file, detail);
+    }
+}
+
+fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
 fn load(state: &Mutex<Session>, path: PathBuf) -> Reply<CarrierView> {
@@ -183,7 +197,7 @@ pub fn remove_secret(position: usize, state: Shared) -> Vec<SecretView> {
     secret_views(&session)
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Algorithm {
     XChaCha20,
@@ -265,7 +279,12 @@ pub fn encode(state: Shared, request: EncodeRequest) -> Reply<EncodeView> {
 
 /// Save what `encode` made. Returns the file's name, or `None` if cancelled.
 #[tauri::command(async)]
-pub fn save_encoded(app: AppHandle, window: WebviewWindow, state: Shared) -> Reply<Option<String>> {
+pub fn save_encoded(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: Shared,
+    store: Stored,
+) -> Reply<Option<String>> {
     let source = match &lock(&state).encoded {
         Some(encoded) => encoded.source.clone(),
         None => return Err("Encode something first".into()),
@@ -279,6 +298,10 @@ pub fn save_encoded(app: AppHandle, window: WebviewWindow, state: Shared) -> Rep
         .take()
         .ok_or("Encode something first")?;
     let result = finish(&state, &encoded.source, path, &encoded.bytes);
+    if let Ok(name) = &result {
+        let detail = format!("Hidden in {}", display_name(&encoded.source.path));
+        record(&store, &encoded.source, Action::Hid, name.clone(), detail);
+    }
     let mut session = lock(&state);
     if session.is_current(&encoded.source) {
         session.encoded = Some(encoded);
@@ -309,7 +332,7 @@ pub fn open_result(state: Shared) -> Reply<CarrierView> {
 }
 
 #[tauri::command(async)]
-pub fn reveal(state: Shared, password: String) -> Reply<Reveal> {
+pub fn reveal(state: Shared, store: Stored, password: String) -> Reply<Reveal> {
     let password = Zeroizing::new(password);
     // Key derivation takes a moment; work on a separate map to keep the lock short.
     let (open, mut recovered) = {
@@ -317,7 +340,13 @@ pub fn reveal(state: Shared, password: String) -> Reply<Reveal> {
         (session.current()?, std::mem::take(&mut session.recovered))
     };
     let password = Some(password.as_str()).filter(|p| !p.is_empty());
+    let before = recovered.len();
     let result = session::reveal(&open.carrier, password, &mut recovered);
+    let opened = recovered.len() - before;
+    if opened > 0 {
+        let name = display_name(&open.path);
+        record(&store, &open, Action::Opened, name, plural(opened, "item"));
+    }
 
     let mut session = lock(&state);
     // Drop the results if another file was opened in the meantime.
@@ -332,9 +361,10 @@ pub fn save_recovered(
     app: AppHandle,
     window: WebviewWindow,
     state: Shared,
+    store: Stored,
     index: usize,
 ) -> Reply<Option<String>> {
-    let (name, near, data) = {
+    let (name, open, data) = {
         let session = lock(&state);
         let item = session.recovered.get(&index).ok_or("Reveal it first")?;
         let name = if item.is_file {
@@ -342,9 +372,15 @@ pub fn save_recovered(
         } else {
             format!("message-{index}.txt")
         };
-        (name, session.current()?.path.clone(), item.data.clone())
+        (name, session.current()?, item.data.clone())
     };
-    save_bytes(&app, &window, &near, &name, &data)
+    let saved = save_bytes(&app, &window, &open.path, &name, &data)?;
+    if let Some(name) = &saved {
+        let detail = format!("Saved as {name}");
+        let file = display_name(&open.path);
+        record(&store, &open, Action::Extracted, file, detail);
+    }
+    Ok(saved)
 }
 
 fn save_bytes(
@@ -372,9 +408,19 @@ pub struct FindingView {
 }
 
 #[tauri::command(async)]
-pub fn analyze(state: Shared) -> Reply<Vec<FindingView>> {
+pub fn analyze(state: Shared, store: Stored) -> Reply<Vec<FindingView>> {
     let open = lock(&state).current()?;
     let findings = analysis::analyze(&open.carrier);
+    let signs = findings
+        .iter()
+        .filter(|f| !matches!(f.severity, Severity::Info))
+        .count();
+    let detail = match signs {
+        0 => "No signs of hidden data".into(),
+        n => format!("{} of hidden data", plural(n, "sign")),
+    };
+    let name = display_name(&open.path);
+    record(&store, &open, Action::Analyzed, name, detail);
     let mut extractable = 0;
     let view = findings
         .iter()
@@ -435,23 +481,242 @@ pub fn sanitize(
     app: AppHandle,
     window: WebviewWindow,
     state: Shared,
+    store: Stored,
 ) -> Reply<Option<SanitizeView>> {
     let open = lock(&state).current()?;
     let result = open.carrier.sanitize(open.carrier.format()).map_err(text)?;
     let Some(path) = ask_save_copy(&app, &window, "Save the clean file", &open, "clean")? else {
         return Ok(None);
     };
+    let name = finish(&state, &open, path, &result.bytes)?;
+    let detail = format!("Clean copy of {}", display_name(&open.path));
+    record(&store, &open, Action::Cleaned, name.clone(), detail);
     Ok(Some(SanitizeView {
-        name: finish(&state, &open, path, &result.bytes)?,
+        name,
         payloads: result.payloads,
         trailing_bytes: result.trailing_bytes,
     }))
 }
 
-/// Forget the open file, queued files, encoded result and everything recovered.
+/// Forget the open file, queued files, encoded result and everything recovered,
+/// lock the vault, and drop the history unless it is being kept.
 #[tauri::command(async)]
-pub fn clear_session(state: Shared) {
+pub fn clear_session(state: Shared, store: Stored) {
     let mut session = lock(&state);
     session.recovered = BTreeMap::new();
     *session = Session::default();
+    drop(session);
+    let mut store = lock(&store);
+    store.vault = None;
+    if !store.settings.keep_history {
+        store.events.clear();
+    }
+}
+
+#[tauri::command(async)]
+pub fn load_settings(store: Stored) -> Settings {
+    lock(&store).settings.clone()
+}
+
+#[tauri::command(async)]
+pub fn save_settings(store: Stored, settings: Settings) -> Reply<Settings> {
+    let mut store = lock(&store);
+    store.set_settings(settings).map_err(text)?;
+    Ok(store.settings.clone())
+}
+
+#[tauri::command(async)]
+pub fn list_history(store: Stored) -> Vec<Event> {
+    lock(&store).events.clone()
+}
+
+#[tauri::command(async)]
+pub fn clear_history(store: Stored) -> Reply<bool> {
+    lock(&store).clear_history().map_err(text)?;
+    Ok(true)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultItem {
+    id: String,
+    name: String,
+    format: String,
+    size: usize,
+    added: u64,
+    note: String,
+    has_password: bool,
+}
+
+#[derive(Serialize)]
+pub struct VaultView {
+    exists: bool,
+    /// `None` while the vault is locked.
+    items: Option<Vec<VaultItem>>,
+}
+
+fn vault_view(store: &Store) -> Reply<VaultView> {
+    let items = store.vault.as_ref().map(Vault::items).transpose()?;
+    Ok(VaultView {
+        exists: vault::exists(&store.vault_dir()),
+        items: items.map(|items| {
+            items
+                .into_iter()
+                .map(|i| VaultItem {
+                    has_password: !i.password.is_empty(),
+                    id: i.id,
+                    name: i.name,
+                    format: i.format.to_uppercase(),
+                    size: i.size,
+                    added: i.added,
+                    note: i.note,
+                })
+                .collect()
+        }),
+    })
+}
+
+#[tauri::command(async)]
+pub fn vault_status(store: Stored) -> Reply<VaultView> {
+    vault_view(&lock(&store))
+}
+
+#[tauri::command(async)]
+pub fn vault_create(store: Stored, password: String) -> Reply<VaultView> {
+    let password = Zeroizing::new(password);
+    let mut store = lock(&store);
+    store.vault = Some(Vault::create(&store.vault_dir(), &password)?);
+    vault_view(&store)
+}
+
+#[tauri::command(async)]
+pub fn vault_unlock(store: Stored, password: String) -> Reply<VaultView> {
+    let password = Zeroizing::new(password);
+    let mut store = lock(&store);
+    store.vault = Some(Vault::unlock(&store.vault_dir(), &password)?);
+    vault_view(&store)
+}
+
+#[tauri::command(async)]
+pub fn vault_lock(store: Stored) -> Reply<VaultView> {
+    let mut store = lock(&store);
+    store.vault = None;
+    vault_view(&store)
+}
+
+/// Store the open file, or the encoded result that has not been saved yet.
+#[tauri::command(async)]
+pub fn vault_add(
+    state: Shared,
+    store: Stored,
+    encoded: bool,
+    note: String,
+    password: String,
+) -> Reply<VaultView> {
+    let password = Zeroizing::new(password);
+    let (name, format, data) = {
+        let session = lock(&state);
+        if encoded {
+            let encoded = session.encoded.as_ref().ok_or("Encode something first")?;
+            let name = suggested_name(&encoded.source, "copy");
+            (name, encoded.source.carrier.format(), encoded.bytes.clone())
+        } else {
+            let open = session.current()?;
+            let carrier = &open.carrier;
+            (
+                display_name(&open.path),
+                carrier.format(),
+                carrier.bytes().to_vec(),
+            )
+        }
+    };
+    if !password.is_empty() {
+        let carrier = Carrier::from_bytes(format, data.clone());
+        let opened = match session::reveal(&carrier, Some(&password), &mut BTreeMap::new()) {
+            Ok(result) => result.unlocked_now,
+            Err(HideAndSeekError::NoDataFound) => 0,
+            Err(e) => return Err(text(e)),
+        };
+        if opened == 0 {
+            return Err("That password does not open anything in this file".into());
+        }
+    }
+    let store = lock(&store);
+    let item = vault::Item {
+        id: String::new(),
+        name,
+        format: format.extensions()[0].into(),
+        size: 0,
+        added: now(),
+        note: note.trim().into(),
+        password,
+    };
+    store.vault()?.add(item, &data)?;
+    vault_view(&store)
+}
+
+/// Open a stored file, unlocking what is inside if its password was stored too.
+#[tauri::command(async)]
+pub fn vault_open(state: Shared, store: Stored, id: String) -> Reply<CarrierView> {
+    let (item, mut data) = lock(&store).vault()?.get(&id)?;
+    let format = CarrierFormat::from_extension(&Path::new("file").with_extension(&item.format))
+        .ok_or("The vault is damaged")?;
+    let carrier = Carrier::from_bytes(format, std::mem::take(&mut *data));
+    let (open, view) = OpenCarrier::new(item.name.into(), carrier, true).map_err(text)?;
+    let mut recovered = BTreeMap::new();
+    if !item.password.is_empty() {
+        session::reveal(&open.carrier, Some(&item.password), &mut recovered).map_err(text)?;
+    }
+    let mut session = lock(&state);
+    session.set_carrier(open);
+    session.recovered = recovered;
+    Ok(view)
+}
+
+/// The password stored with a file, for passing on to whoever receives it.
+#[tauri::command(async)]
+pub fn vault_password(store: Stored, id: String) -> Reply<String> {
+    let items = lock(&store).vault()?.items()?;
+    let item = items.iter().find(|i| i.id == id);
+    Ok(item
+        .ok_or("That file is no longer in the vault")?
+        .password
+        .to_string())
+}
+
+/// Save a decrypted copy of a stored file.
+#[tauri::command(async)]
+pub fn vault_export(
+    app: AppHandle,
+    window: WebviewWindow,
+    store: Stored,
+    id: String,
+) -> Reply<Option<String>> {
+    let (item, data) = lock(&store).vault()?.get(&id)?;
+    let name = safe_filename(&item.name);
+    save_bytes(&app, &window, Path::new(""), &name, &data)
+}
+
+#[tauri::command(async)]
+pub fn vault_remove(store: Stored, id: String) -> Reply<VaultView> {
+    let store = lock(&store);
+    store.vault()?.remove(&id)?;
+    vault_view(&store)
+}
+
+#[tauri::command(async)]
+pub fn vault_change_password(store: Stored, current: String, new: String) -> Reply<bool> {
+    let (current, new) = (Zeroizing::new(current), Zeroizing::new(new));
+    vault::change_password(&lock(&store).vault_dir(), &current, &new)?;
+    Ok(true)
+}
+
+/// Delete the vault and everything in it. Works while locked, because a
+/// forgotten master password leaves nothing else to do with it.
+#[tauri::command(async)]
+pub fn vault_destroy(store: Stored) -> Reply<VaultView> {
+    let mut store = lock(&store);
+    store.vault = None;
+    vault::destroy(&store.vault_dir()).map_err(text)?;
+    vault_view(&store)
 }
