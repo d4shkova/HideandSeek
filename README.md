@@ -1,26 +1,23 @@
 # HideandSeek
 
-A powerful CLI steganography tool for embedding and extracting hidden data in images and audio files. Supports multiple carrier formats, strong encryption, compression, and multi-payload embedding.
+Hide encrypted messages and files inside images and audio, get them back, and check files for hidden data. Comes as a desktop app and a command line tool for Linux, Windows and macOS.
 
 ## Features
 
-- **5 Carrier Formats** — PNG, BMP, JPG/JPEG, WAV, MP3
-- **3 Encryption Algorithms** — AES-256-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305
-- **Compression** — Zlib (DEFLATE) compression to minimize payload size
-- **Multi-Payload** — Embed multiple payloads into a single carrier file
-- **File & Text** — Hide text messages or entire files
-- **Sanitize** — Strip all hidden data from a carrier file
-- **Cross-Platform** — Runs on Linux and Windows
+- **Desktop app and CLI**: both use the same engine and read each other's files
+- **5 carrier formats**: PNG, BMP, JPG/JPEG, WAV, MP3
+- **3 encryption algorithms**: XChaCha20-Poly1305, AES-256-GCM, ChaCha20-Poly1305
+- **Compression**: zlib, to fit more in
+- **Multiple payloads**: several messages and files in one carrier, each with its own password
+- **Analyze**: look for signs of data hidden by other tools
+- **Sanitize**: save a copy with hidden data destroyed
 
 ---
 
 ## Table of Contents
 
 - [Installation](#installation)
-  - [Prerequisites](#prerequisites)
-  - [Linux (CachyOS / Arch-based)](#linux-cachyos--arch-based)
-  - [Linux (Debian / Ubuntu)](#linux-debian--ubuntu)
-  - [Windows](#windows)
+- [Desktop App](#desktop-app)
 - [Shell Setup](#shell-setup)
 - [Usage Guide](#usage-guide)
   - [Embed](#embed)
@@ -39,126 +36,82 @@ A powerful CLI steganography tool for embedding and extracting hidden data in im
   - [Forensic Analysis](#forensic-analysis)
 - [Supported Formats](#supported-formats)
 - [Encryption Details](#encryption-details)
-- [Building from Source (Release)](#building-from-source-release)
+- [Development](#development)
 - [License](#license)
 
 ---
 
 ## Installation
 
-### Prerequisites
+### Ready-made installers
 
-HideandSeek is written in Rust. You need the Rust toolchain installed to build from source.
+Every push builds installers for all three systems. On GitHub open **Actions**, pick the latest **Build** run, and download from **Artifacts** (or from **Releases**, once there is one):
 
-**Install Rust (all platforms):**
+| System | Desktop app | Command line tool |
+|--------|-------------|-------------------|
+| Ubuntu / Debian | `.deb` or `.AppImage` | `hideandseek-cli-linux` |
+| CachyOS / Arch | Build it as below, or use the `.AppImage` | `hideandseek-cli-linux` |
+| Fedora / openSUSE | `.rpm` | `hideandseek-cli-linux` |
+| Windows 10 / 11 | `-setup.exe` or `.msi` | `hideandseek-cli.exe` |
+| macOS (Intel and Apple Silicon) | `.dmg` | `hideandseek-cli-macos` |
 
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-```
+The installers are not code signed, so Windows SmartScreen and macOS Gatekeeper will warn the first time you open the app.
 
-Follow the on-screen prompts, then restart your terminal or run:
-
-```bash
-source "$HOME/.cargo/env"
-```
-
-Verify the installation:
+### CachyOS / Arch: build and install both
 
 ```bash
-rustc --version
-cargo --version
-```
-
-### Linux (CachyOS / Arch-based)
-
-CachyOS is Arch-based, so you can use `pacman` for system dependencies.
-
-```bash
-# Install build essentials
-sudo pacman -S base-devel git rust
-
-# Clone the repository
+sudo pacman -S --needed base-devel git rust
 git clone https://github.com/d4shkova/hideandseek.git
-cd hideandseek
-
-# Build in release mode
-cargo build --release
-
-# The binary is at ./target/release/hideandseek
-# Copy it to a directory in your PATH
-sudo cp target/release/hideandseek /usr/local/bin/
+cd hideandseek/packaging/arch
+makepkg -si
 ```
 
-**Optional:** If you prefer installing Rust via `rustup` instead of the `pacman` package:
+### Ubuntu / Debian: build both
 
 ```bash
-sudo pacman -S base-devel git
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-source "$HOME/.cargo/env"
-
-git clone https://github.com/d4shkova/hideandseek.git
-cd hideandseek
-cargo build --release
-sudo cp target/release/hideandseek /usr/local/bin/
-```
-
-### Linux (Debian / Ubuntu)
-
-```bash
-# Install build essentials
 sudo apt update
-sudo apt install build-essential git curl
-
-# Install Rust via rustup
+sudo apt install build-essential git curl libwebkit2gtk-4.1-dev librsvg2-dev
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
-
-# Clone and build
 git clone https://github.com/d4shkova/hideandseek.git
 cd hideandseek
-cargo build --release
-sudo cp target/release/hideandseek /usr/local/bin/
+cargo build --release -p hideandseek -p hideandseek-gui
+sudo cp target/release/hideandseek target/release/hideandseek-gui /usr/local/bin/
 ```
 
-### Windows
+### Windows / macOS: build both
 
-#### Option 1: Using `cargo install` (recommended)
+Install Rust from [rustup.rs](https://rustup.rs) (on Windows, also accept the Visual Studio Build Tools it offers), then:
 
-1. **Install Rust:** Download and run the installer from [https://rustup.rs](https://rustup.rs). Choose the default installation.
-
-2. **Install Visual Studio Build Tools:** When prompted by the Rust installer, install the required MSVC build tools. Or download them manually from [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) — select "Desktop development with C++".
-
-3. **Open a new terminal** (Command Prompt or PowerShell) and verify:
-
-   ```powershell
-   rustc --version
-   cargo --version
-   ```
-
-4. **Clone and build:**
-
-   ```powershell
-   git clone https://github.com/d4shkova/hideandseek.git
-   cd hideandseek
-   cargo build --release
-   ```
-
-5. **Add to PATH:** Copy the binary or add the build directory to your system PATH:
-
-   ```powershell
-   # Copy to a directory already in PATH, or:
-   copy target\release\hideandseek.exe C:\Users\%USERNAME%\.cargo\bin\
-   ```
-
-#### Option 2: Using WSL (Windows Subsystem for Linux)
-
-If you prefer a Linux-like environment on Windows, install WSL and follow the Linux instructions above:
-
-```powershell
-wsl --install
+```bash
+git clone https://github.com/d4shkova/hideandseek.git
+cd hideandseek
+cargo build --release -p hideandseek -p hideandseek-gui
 ```
 
-Then open the WSL terminal and follow the [Linux (Debian / Ubuntu)](#linux-debian--ubuntu) instructions.
+The programs are in `target/release`. For just the command line tool, plain `cargo build --release` is enough and needs no extra libraries.
+
+### Build an installer yourself
+
+Needs [Node.js](https://nodejs.org) for the packaging tool only:
+
+```bash
+cd crates/gui
+npx @tauri-apps/cli@2 build
+```
+
+---
+
+## Desktop App
+
+Open or drop in an image or audio file, then pick **Hide**, **Reveal**, **Analyze** or **Sanitize**. The original file is never changed unless you choose to save over it.
+
+How it is locked down:
+
+- Works entirely offline; the window's content policy blocks all network access.
+- The window cannot read or write files itself. It can only ask the Rust backend for a fixed list of actions, on files you picked in a system dialog or dropped in.
+- Recovered files stay in the backend until you save them. Messages are shown as plain text only.
+- Nothing is written to disk except files you save. **Clear session** forgets the open file and everything revealed.
 
 ---
 
@@ -236,25 +189,26 @@ hideandseek embed -i <CARRIER> -o <OUTPUT> [-m <MESSAGE> | -f <FILE>]
 | `-o, --output <FILE>` | Output file path (required) |
 | `-m, --message <TEXT>` | Text message to hide |
 | `-f, --file <FILE>` | File to hide |
-| `-e, --encryption <ALG>` | Encryption: `aes256`, `chacha20`, `xchacha20` |
-| `-p, --password <PASS>` | Password for encryption (will prompt if omitted) |
+| `-e, --encryption <ALG>` | Encryption: `xchacha20` (default), `aes256`, `chacha20` |
+| `-p, --password <PASS>` | Password. Giving one turns encryption on; with `-e` alone you are prompted |
 | `--compress` | Compress the payload before embedding |
 
-> **Note:** You must specify either `--message` or `--file`, but not both.
+> **Note:** You must specify either `--message` or `--file`, but not both. The output must be the same format as the input, except that PNG and BMP can be converted to each other.
+
+> **Tip:** Other users of the machine can see `--password` in the process list, and your shell saves it in its history. Let the tool prompt you, or set `HIDEANDSEEK_PASSWORD`.
 
 ### Extract
 
 Extract hidden data from a carrier file.
 
 ```
-hideandseek extract -i <FILE> [-o <OUTPUT>] [-e <ENCRYPTION>] [-p <PASSWORD>] [--index <N>]
+hideandseek extract -i <FILE> [-o <OUTPUT>] [-p <PASSWORD>] [--index <N>]
 ```
 
 | Flag | Description |
 |------|-------------|
 | `-i, --input <FILE>` | Input file with hidden data (required) |
-| `-o, --output <FILE>` | Output path (text payloads print to stdout if omitted) |
-| `-e, --encryption <ALG>` | Encryption algorithm used during embedding |
+| `-o, --output <FILE>` | Output path. If omitted, text is printed and files are saved under their original name in the current folder, never overwriting |
 | `-p, --password <PASS>` | Decryption password (will prompt if omitted) |
 | `--index <N>` | Extract only the Nth payload (1-based) |
 
@@ -287,6 +241,8 @@ hideandseek sanitize -i <FILE> [-o <OUTPUT>]
 | `-i, --input <FILE>` | File to sanitize (required) |
 | `-o, --output <FILE>` | Output path (overwrites input if omitted) |
 
+PNG, BMP and WAV have every lowest bit cleared and extra metadata dropped. JPEG and MP3 have anything after the end of the media cut off, apart from ordinary song tags; metadata inside a JPEG is kept.
+
 ### Analyze
 
 Perform forensic analysis on a file to detect steganography from any tool — not just HideandSeek.
@@ -301,7 +257,15 @@ hideandseek analyze -i <FILE> [--extract <N>] [-o <OUTPUT>]
 | `--extract <N>` | Extract a specific finding by its index (from the analysis report) |
 | `-o, --output <FILE>` | Output file path for extracted data |
 
-Detects signatures from: HideandSeek, OpenStego, DeepSound, SilentEye, steghide, and other common steganography tools. Also checks for appended data, suspicious LSB patterns, and metadata anomalies.
+Checks for:
+
+- HideandSeek and DeepSound payloads
+- Data appended after the end of a PNG, JPEG, WAV or MP3
+- ZIP, RAR, 7-Zip, gzip, PDF and PNG files buried inside
+- Low-bit statistics typical of LSB tools (PNG, BMP, WAV)
+- Non-standard PNG chunks and oversized PNG text or JPEG comments
+
+No scan can prove a file is clean. In particular this does not detect tools such as steghide that hide data in JPEG coefficients.
 
 > **Note:** Unlike `info`, which only detects HideandSeek payloads, `analyze` is a general-purpose forensic scanner that looks for steganographic artifacts from many tools.
 
@@ -369,7 +333,7 @@ hideandseek embed -i photo.png -o secure.png -m "Top secret" -e xchacha20 -p "st
 Extract encrypted data:
 
 ```bash
-hideandseek extract -i secure.png -e aes256 -p "mypassword"
+hideandseek extract -i secure.png -p "mypassword"
 # Output: Top secret
 ```
 
@@ -412,7 +376,7 @@ Extract a specific payload by index:
 
 ```bash
 hideandseek extract -i stacked.png --index 1 -o recovered1.jpg
-hideandseek extract -i stacked.png --index 2 -o recovered2.txt -e aes256 -p "pass"
+hideandseek extract -i stacked.png --index 2 -o recovered2.txt -p "pass"
 ```
 
 ### Inspecting a File
@@ -426,21 +390,23 @@ Example output:
 ```
 File: suspicious_image.png
 Format: PNG
-Capacity: 786,432 bytes
+Method: LSB (Least Significant Bit) in pixel channels
+Capacity: 786428 bytes (768.0 KB), 740870 bytes free
 
 --- Hidden data detected (2 payloads) ---
 
-Payload 1:
-  Type: File (secret.jpg)
-  Size: 45,231 bytes
-  Encrypted: No
-  Compressed: No
+[Payload 1]
+  Type: File
+  Filename: secret.jpg
+  Stored size: 45231 bytes
+  Compressed: no
+  Encrypted: no
 
-Payload 2:
+[Payload 2]
   Type: Text
-  Size: 128 bytes
-  Encrypted: AES-256-GCM
-  Compressed: Yes
+  Stored size: 247 bytes
+  Compressed: yes
+  Encrypted: XChaCha20-Poly1305
 ```
 
 ### Sanitizing a File
@@ -473,21 +439,25 @@ hideandseek analyze -i suspicious_image.png
 Example output:
 
 ```
-Analyzing: suspicious_image.png
+=== Steganographic Analysis Report ===
+File: suspicious_image.png
+Format: PNG
+Size: 482113 bytes
 
-[HIGH] DeepSound 2.0 payload detected — quality: normal, encrypted: true (password-protected, AES-256-ECB with SHA-1 key hash)
-  → Use DeepSound application to extract, or deepsound2john + John the Ripper for password recovery
+[!] 2048 extra bytes after the PNG image ends (looks like a ZIP archive)  [extract: 1]
+[?] ZIP archive signature at offset 0x75341  [extract: 2]
+    -> Extracting saves everything from that point to the end of the file
+[i] Low-bit statistics show no sign of LSB steganography
+    -> Small or scattered payloads can go unnoticed by this test
 
-[MEDIUM] Appended data detected after PNG IEND marker (2,048 bytes)
-  → Extractable (use --extract N)
-
-[LOW] LSB plane shows non-random patterns in red channel
+Summary: 1 high, 1 suspicious, 2 extractable
+To extract: hideandseek analyze -i suspicious_image.png --extract <N> -o <output>
 ```
 
 Extract a detected finding:
 
 ```bash
-hideandseek analyze -i suspicious_image.png --extract 2 -o appended_data.bin
+hideandseek analyze -i suspicious_image.png --extract 1 -o appended_data.zip
 ```
 
 ---
@@ -496,7 +466,7 @@ hideandseek analyze -i suspicious_image.png --extract 2 -o appended_data.bin
 
 | Format | Extension | Method | Notes |
 |--------|-----------|--------|-------|
-| PNG | `.png` | LSB | Embeds in least significant bits of pixel channels (RGB/RGBA) |
+| PNG | `.png` | LSB | Embeds in least significant bits of the red, green and blue channels; transparency is untouched |
 | BMP | `.bmp` | LSB | Embeds in least significant bits of pixel channels |
 | JPEG | `.jpg`, `.jpeg` | Append | Appends data after the JPEG EOI marker |
 | WAV | `.wav` | LSB | Embeds in least significant bits of PCM audio samples |
@@ -504,13 +474,19 @@ hideandseek analyze -i suspicious_image.png --extract 2 -o appended_data.bin
 
 **LSB formats** modify pixel/sample values by the smallest possible amount — the changes are imperceptible to human eyes and ears. Capacity depends on the carrier's total pixel/sample count.
 
-**Append formats** add data after the file's logical end. The carrier plays/displays normally since media players ignore trailing data. No capacity limit beyond filesystem constraints.
+**Append formats** add data after the file's logical end. The carrier plays/displays normally since media players ignore trailing data. Up to 4 GiB.
+
+> **Important:** Sites and apps that re-compress media (most social networks and messengers) destroy hidden data. Send the file as a document or attachment instead.
+
+> **How hidden is it?** Hidden data is invisible to people, not to software: payloads carry a recognisable marker, so anyone running HideandSeek can tell that something is there. Encryption is what keeps them from reading it.
 
 ---
 
 ## Encryption Details
 
-All encryption uses **Argon2id** for key derivation (memory-hard, resistant to GPU/ASIC attacks) with a random 16-byte salt per payload.
+Keys are derived with **Argon2id** (64 MiB, 3 passes) and a random 16-byte salt per payload. The filename is encrypted along with the contents. The rest of the header (type, size, whether it is compressed) is readable but authenticated, so tampering is detected.
+
+Files made by version 0.1 can still be opened. Version 0.1 cannot open encrypted payloads made by 0.2 or later.
 
 | Algorithm | Key Size | Nonce Size | Authentication |
 |-----------|----------|------------|----------------|
@@ -522,23 +498,24 @@ All encryption uses **Argon2id** for key derivation (memory-hard, resistant to G
 
 ---
 
-## Building from Source (Release)
+## Development
 
-For an optimized binary with maximum performance:
+| Folder | Contents |
+|--------|----------|
+| `crates/core` | The engine: formats, encryption, analysis |
+| `crates/cli` | Command line tool |
+| `crates/gui` | Desktop app (Tauri), with its page in `ui/` |
+| `packaging` | Arch package and Linux desktop entry |
 
 ```bash
-cargo build --release
+cargo test --workspace
+cargo clippy --workspace --all-targets
 ```
 
-The release profile is configured with:
-- **opt-level 3** — maximum compiler optimizations
-- **LTO** — link-time optimization for smaller, faster binaries
-- **strip** — symbols stripped for smaller binary size
-
-The output binary is located at `target/release/hideandseek` (or `target\release\hideandseek.exe` on Windows).
+To publish a release, raise `version` in `Cargo.toml` and push a matching tag such as `v0.2.0`. GitHub then drafts a release with all installers attached.
 
 ---
 
 ## License
 
-See [LICENSE](LICENSE) for details.
+No license has been chosen yet.

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/cli"]
+members = ["crates/core", "crates/cli", "crates/gui"]
 # A plain `cargo build` needs no GUI system libraries.
 default-members = ["crates/core", "crates/cli"]
 

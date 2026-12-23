@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-choose-carrier"
+description = "Enables the choose_carrier command without any pre-configured scope."
+commands.allow = ["choose_carrier"]
+
+[[permission]]
+identifier = "deny-choose-carrier"
+description = "Denies the choose_carrier command without any pre-configured scope."
+commands.deny = ["choose_carrier"]

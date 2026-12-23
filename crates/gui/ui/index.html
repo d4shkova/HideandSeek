@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>HideandSeek</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-logo" viewBox="0 0 48 48"><path d="M5 24C10 16 16.5 12.5 24 12.500S38 16 43 24"/><path d="M43 24C38 32 31.5 35.5 24 35.500S10 32 5 24" stroke-dasharray=".5 5"/><circle cx="24" cy="24" r="6"/><circle cx="24" cy="24" r="1.5" class="dot"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.500V18a2.5 2.5 0 0 1-2.5 2.500h-11A2.5 2.5 0 0 1 4 18Z"/></symbol>
+  <symbol id="i-hide" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="3"/><path d="M8 10.500V8a4 4 0 0 1 8 0v2.500M12 14.500v2"/></symbol>
+  <symbol id="i-reveal" viewBox="0 0 24 24"><path d="M2.5 12c2.5-4.300 5.700-6.5 9.5-6.500s7 2.200 9.5 6.500c-2.5 4.300-5.700 6.5-9.5 6.500S5 16.300 2.5 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-analyze" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5M7.5 11.500l2-3 2 4 1.5-2"/></symbol>
+  <symbol id="i-sanitize" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.500c0 4.300-2.800 7.5-7 9-4.200-1.5-7-4.700-7-9V6Z"/><path d="m9 12 2.200 2.200L15.200 10"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M3.5 17.500v-11A2.5 2.5 0 0 1 6 4h3.500l2.5 3h6a2.5 2.5 0 0 1 2.5 2.500v8A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.500Z"/><path d="M8 13.500h8"/></symbol>
+  <symbol id="i-clear" viewBox="0 0 24 24"><path d="M10 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h3M9.5 12H20M16.5 8.5 20 12l-3.5 3.5"/></symbol>
+</svg>
+
+<nav class="rail" aria-label="Sections">
+  <svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>
+  <div class="rail-items">
+    <button data-go="home" aria-label="Dashboard" title="Dashboard"><svg><use href="#i-home"/></svg></button>
+    <button data-go="hide" aria-label="Hide data" title="Hide data"><svg><use href="#i-hide"/></svg></button>
+    <button data-go="reveal" aria-label="Reveal data" title="Reveal data"><svg><use href="#i-reveal"/></svg></button>
+    <button data-go="analyze" aria-label="Analyze" title="Analyze"><svg><use href="#i-analyze"/></svg></button>
+    <button data-go="sanitize" aria-label="Sanitize" title="Sanitize"><svg><use href="#i-sanitize"/></svg></button>
+  </div>
+  <button id="clear" aria-label="Clear session" title="Clear session: forget the open file, passwords and anything revealed"><svg><use href="#i-clear"/></svg></button>
+</nav>
+
+<div class="main">
+  <header>
+    <button id="file-chip" class="notch chip" title="Open a file">
+      <span class="chip-badge" id="chip-badge"><svg><use href="#i-open"/></svg></span>
+      <span class="chip-text"><strong id="chip-name">Open a file</strong><small id="chip-sub">Image or audio</small></span>
+      <span class="caret" aria-hidden="true"></span>
+    </button>
+    <div class="date"><strong id="date-day"></strong><small id="date-year"></small></div>
+    <div id="busy" class="busy" role="status" hidden><i></i><span>Working…</span></div>
+  </header>
+
+  <main tabindex="-1">
+    <section data-page="home">
+      <h1>Dashboard</h1>
+      <div class="split">
+        <div class="panel">
+          <h2 class="notch tab">File entropy</h2>
+          <div class="segmented corner" id="chart-mode" role="group" aria-label="Show entropy as" hidden>
+            <button data-value="chart" aria-pressed="true">Chart</button><button data-value="table" aria-pressed="false">Table</button>
+          </div>
+          <button class="drop" id="home-drop" data-needs="no-file">
+            <svg><use href="#i-open"/></svg><strong>Drop a file here, or click to choose</strong><span>PNG, BMP, JPEG, WAV or MP3</span>
+          </button>
+          <div data-needs="file" class="chart-area">
+            <div id="chart"></div>
+            <div id="chart-table" class="scroll" hidden><table><thead><tr><th>Position in file</th><th>Bits per byte</th></tr></thead><tbody></tbody></table></div>
+            <p class="note">Bits per byte along the file. Encrypted or compressed data sits near 8.</p>
+          </div>
+        </div>
+        <div class="panel">
+          <h2 class="notch tab">Open file</h2>
+          <div class="stage" id="stage"><p class="empty" data-needs="no-file">Nothing open yet</p></div>
+          <dl class="overlay left notch" data-needs="file" id="file-facts"></dl>
+          <div class="overlay right notch" data-needs="file" id="file-status"></div>
+        </div>
+      </div>
+      <div class="cards">
+        <button class="card notch" data-go="hide"><b>01</b><svg><use href="#i-hide"/></svg><strong>Hide</strong><span>Put a message or file inside this one, encrypted with a password.</span></button>
+        <button class="card notch" data-go="reveal"><b>02</b><svg><use href="#i-reveal"/></svg><strong>Reveal</strong><span>Read messages and recover files hidden with HideandSeek.</span></button>
+        <button class="card notch" data-go="analyze"><b>03</b><svg><use href="#i-analyze"/></svg><strong>Analyze</strong><span>Look for signs of data hidden by any tool.</span></button>
+        <button class="card notch" data-go="sanitize"><b>04</b><svg><use href="#i-sanitize"/></svg><strong>Sanitize</strong><span>Save a clean copy with hidden data destroyed.</span></button>
+      </div>
+    </section>
+
+    <section data-page="hide" hidden>
+      <h1>Hide data</h1>
+      <form class="split" id="hide-form" autocomplete="off">
+        <div class="panel">
+          <h2 class="notch tab">Secret</h2>
+          <div class="segmented corner" id="secret-kind" role="group" aria-label="What to hide">
+            <button type="button" data-value="text" aria-pressed="true">Message</button><button type="button" data-value="file" aria-pressed="false">File</button>
+          </div>
+          <div class="body">
+            <textarea id="message" placeholder="Type the message to hide" aria-label="Message to hide" spellcheck="false"></textarea>
+            <button type="button" class="drop" id="secret-drop" hidden><svg><use href="#i-open"/></svg><strong id="secret-name">Drop a file here, or click to choose</strong><span id="secret-size">Any type of file</span></button>
+            <div id="meter-box">
+              <div class="row"><span>Space needed</span><span id="meter-text"></span></div>
+              <div class="meter" id="meter"><i></i></div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <h2 class="notch tab">Protection</h2>
+          <div class="body">
+            <label class="switch"><input type="checkbox" id="encrypt" checked><i></i><span><strong>Encrypt with a password</strong><small>Without this, anyone who checks the file can read your secret.</small></span></label>
+            <div id="encrypt-fields">
+              <label class="field"><span>Password</span><input type="password" id="password" autocomplete="new-password" spellcheck="false"></label>
+              <label class="field"><span>Repeat password</span><input type="password" id="password2" autocomplete="new-password" spellcheck="false"></label>
+              <p class="note" id="password-hint"></p>
+              <label class="check"><input type="checkbox" id="show-password"><span>Show password</span></label>
+              <label class="field"><span>Encryption</span><select id="algorithm"><option value="xchacha20">XChaCha20-Poly1305 (recommended)</option><option value="aes256">AES-256-GCM</option><option value="chacha20">ChaCha20-Poly1305</option></select></label>
+            </div>
+            <label class="switch"><input type="checkbox" id="compress" checked><i></i><span><strong>Compress first</strong><small>Makes text and documents take less space.</small></span></label>
+            <button class="primary" type="submit">Hide and save</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <section data-page="reveal" hidden>
+      <h1>Reveal data</h1>
+      <div class="panel solo">
+        <h2 class="notch tab">Hidden items</h2>
+        <div class="body">
+          <form class="inline" id="unlock" autocomplete="off" hidden>
+            <label class="field"><span id="unlock-label">Password</span><input type="password" id="reveal-password" autocomplete="off" spellcheck="false"></label>
+            <button class="primary" type="submit">Unlock</button>
+          </form>
+          <div id="items" class="list"></div>
+        </div>
+      </div>
+    </section>
+
+    <section data-page="analyze" hidden>
+      <h1>Analyze</h1>
+      <div class="panel solo">
+        <h2 class="notch tab">Findings</h2>
+        <div class="body"><div id="findings" class="list"></div>
+        <p class="note">No scan can prove a file is clean. Good steganography leaves little trace.</p></div>
+      </div>
+    </section>
+
+    <section data-page="sanitize" hidden>
+      <h1>Sanitize</h1>
+      <div class="panel solo">
+        <h2 class="notch tab">Clean copy</h2>
+        <div class="body">
+          <p id="sanitize-text"></p>
+          <button class="primary" id="sanitize-go">Sanitize and save</button>
+          <div id="sanitize-result" class="list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="drag-veil" hidden><div><svg><use href="#i-open"/></svg><strong id="drag-text">Drop to open</strong></div></div>
+<div id="toast" class="notch" role="status" hidden><span id="toast-text"></span><button id="toast-action" hidden></button><button id="toast-close" aria-label="Dismiss">✕</button></div>
+</body>
+</html>

@@ -1,4 +1,6 @@
 /target
 test_files/
 *.swp
-*.swo
+/crates/gui/gen/
+/packaging/arch/*
+!/packaging/arch/PKGBUILD
