@@ -1,8 +1,6 @@
 pub mod cipher;
 pub mod kdf;
 
-use crate::cli::EncryptionChoice;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncryptionAlgorithm {
     Aes256Gcm,
@@ -11,10 +9,9 @@ pub enum EncryptionAlgorithm {
 }
 
 impl EncryptionAlgorithm {
-    pub fn nonce_size(&self) -> usize {
+    pub fn nonce_size(self) -> usize {
         match self {
-            Self::Aes256Gcm => 12,
-            Self::ChaCha20Poly1305 => 12,
+            Self::Aes256Gcm | Self::ChaCha20Poly1305 => 12,
             Self::XChaCha20Poly1305 => 24,
         }
     }
@@ -36,21 +33,11 @@ impl EncryptionAlgorithm {
         }
     }
 
-    pub fn name(&self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Aes256Gcm => "AES-256-GCM",
             Self::ChaCha20Poly1305 => "ChaCha20-Poly1305",
             Self::XChaCha20Poly1305 => "XChaCha20-Poly1305",
-        }
-    }
-}
-
-impl From<EncryptionChoice> for EncryptionAlgorithm {
-    fn from(choice: EncryptionChoice) -> Self {
-        match choice {
-            EncryptionChoice::Aes256 => Self::Aes256Gcm,
-            EncryptionChoice::Chacha20 => Self::ChaCha20Poly1305,
-            EncryptionChoice::Xchacha20 => Self::XChaCha20Poly1305,
         }
     }
 }

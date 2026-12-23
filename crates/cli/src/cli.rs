@@ -1,5 +1,7 @@
-use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use hideandseek_core::EncryptionAlgorithm;
 
 #[derive(Parser)]
 #[command(
@@ -7,16 +9,10 @@ use std::path::PathBuf;
     about = "A steganography tool for embedding and extracting hidden data in images and audio files",
     version,
     after_help = "\
-Common flags (per subcommand):
-  -i, --input <FILE>         Input carrier file (embed/extract/info)
-  -o, --output <FILE>        Output file path (embed/extract)
-  -m, --message <TEXT>        Text message to embed (embed only)
-  -f, --file <FILE>           File to embed (embed only)
-  -e, --encryption <ALG>     Encryption: aes256, chacha20, xchacha20
-  -p, --password <PASS>      Password for encryption/decryption
-      --compress              Compress payload before embedding
+Encryption passwords can also be supplied in the HIDEANDSEEK_PASSWORD environment
+variable, which unlike --password is not visible to other users of the machine.
 
-Run `hideandseek <command> --help` for full details on each subcommand."
+Run `hideandseek <command> --help` for full details on each command."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -27,7 +23,7 @@ pub struct Cli {
     pub verbose: bool,
 
     /// Suppress all non-essential output
-    #[arg(short, long, global = true)]
+    #[arg(short, long, global = true, conflicts_with = "verbose")]
     pub quiet: bool,
 }
 
@@ -46,29 +42,31 @@ pub enum Command {
 }
 
 #[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("payload").required(true).args(["message", "file"])))]
 pub struct EmbedArgs {
     /// Input carrier file (PNG, BMP, JPG, WAV, or MP3)
     #[arg(short, long)]
     pub input: PathBuf,
 
     /// Text message to embed
-    #[arg(short, long, conflicts_with = "file")]
+    #[arg(short, long)]
     pub message: Option<String>,
 
     /// File to embed
-    #[arg(short, long, conflicts_with = "message")]
+    #[arg(short, long)]
     pub file: Option<PathBuf>,
 
-    /// Output file path
+    /// Output file path (PNG and BMP can be converted to each other; otherwise
+    /// it must be the same format as the input)
     #[arg(short, long)]
     pub output: PathBuf,
 
-    /// Encryption algorithm
+    /// Encryption algorithm (xchacha20 if only a password is given)
     #[arg(short, long, value_enum)]
     pub encryption: Option<EncryptionChoice>,
 
-    /// Password for encryption (will prompt if encryption is set but password is omitted)
-    #[arg(short, long)]
+    /// Password; giving one turns encryption on. Prompted for if omitted with -e
+    #[arg(short, long, env = "HIDEANDSEEK_PASSWORD", hide_env_values = true)]
     pub password: Option<String>,
 
     /// Compress payload before embedding
@@ -82,15 +80,16 @@ pub struct ExtractArgs {
     #[arg(short, long)]
     pub input: PathBuf,
 
-    /// Encryption algorithm used during embedding
-    #[arg(short, long, value_enum)]
+    /// Accepted for compatibility; the algorithm is detected automatically
+    #[arg(short, long, value_enum, hide = true)]
     pub encryption: Option<EncryptionChoice>,
 
-    /// Password for decryption (will prompt if encryption is set but password is omitted)
-    #[arg(short, long)]
+    /// Password for decryption (prompted for if needed and omitted)
+    #[arg(short, long, env = "HIDEANDSEEK_PASSWORD", hide_env_values = true)]
     pub password: Option<String>,
 
-    /// Output file path (optional for text payloads; displayed to stdout if omitted)
+    /// Output file path (default: print text, and save files under their original
+    /// name in the current folder without overwriting anything)
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 
@@ -124,7 +123,7 @@ pub struct AnalyzeArgs {
     pub input: PathBuf,
 
     /// Extract a specific finding by its index (from the analysis report)
-    #[arg(long)]
+    #[arg(long, requires = "output")]
     pub extract: Option<usize>,
 
     /// Output file path for extracted data
@@ -140,6 +139,16 @@ pub enum EncryptionChoice {
     Chacha20,
     /// XChaCha20-Poly1305
     Xchacha20,
+}
+
+impl From<EncryptionChoice> for EncryptionAlgorithm {
+    fn from(choice: EncryptionChoice) -> Self {
+        match choice {
+            EncryptionChoice::Aes256 => Self::Aes256Gcm,
+            EncryptionChoice::Chacha20 => Self::ChaCha20Poly1305,
+            EncryptionChoice::Xchacha20 => Self::XChaCha20Poly1305,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
