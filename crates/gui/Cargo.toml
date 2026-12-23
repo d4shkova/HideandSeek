@@ -1,0 +1,27 @@
+[package]
+name = "hideandseek-gui"
+description = "HideandSeek desktop app: hide, reveal and detect data in images and audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+hideandseek-core = { path = "../core" }
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+[features]
+# Serve the built-in page even with a plain `cargo build`.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

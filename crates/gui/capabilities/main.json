@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The window gets these commands and nothing else: no file system, shell, network or dialog access.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-startup",
+    "allow-choose-carrier",
+    "allow-accept-drop",
+    "allow-add-secrets",
+    "allow-remove-secret",
+    "allow-encode",
+    "allow-save-encoded",
+    "allow-open-result",
+    "allow-reveal",
+    "allow-save-recovered",
+    "allow-analyze",
+    "allow-save-finding",
+    "allow-sanitize",
+    "allow-clear-session"
+  ]
+}

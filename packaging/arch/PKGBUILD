@@ -1,0 +1,25 @@
+# Builds and installs both the desktop app and the command line tool from this
+# checkout. For Arch, CachyOS and other Arch-based systems:
+#   cd packaging/arch && makepkg -si
+pkgname=hideandseek
+pkgver=0.2.0
+pkgrel=1
+pkgdesc='Hide, reveal and detect data in images and audio'
+arch=('x86_64' 'aarch64')
+url='https://github.com/d4shkova/hideandseek'
+license=('unknown')
+depends=('gtk3' 'webkit2gtk-4.1')
+makedepends=('cargo')
+options=('!lto' '!debug')
+
+build() {
+  cd "$startdir/../.."
+  CARGO_TARGET_DIR="$srcdir/target" cargo build --release --locked -p hideandseek -p hideandseek-gui
+}
+
+package() {
+  cd "$startdir/../.."
+  install -Dm755 -t "$pkgdir/usr/bin" "$srcdir"/target/release/hideandseek{,-gui}
+  install -Dm644 packaging/linux/hideandseek.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 crates/gui/icons/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/hideandseek.svg"
+}

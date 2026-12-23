@@ -1,0 +1,107 @@
+# Tests every push on Linux, Windows and macOS and attaches ready-made installers
+# to the run. Pushing a tag such as v0.2.0 also drafts a release with them.
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI: "@tauri-apps/cli@2.13.1"
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported Ubuntu, so packages run on it and anything newer.
+          - { name: linux, os: ubuntu-22.04, bundles: "deb,rpm,appimage", args: "" }
+          - { name: windows, os: windows-latest, bundles: "nsis,msi", args: "" }
+          - { name: macos, os: macos-latest, bundles: "dmg", args: "--target universal-apple-darwin" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Linux libraries
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          if [ "${{ matrix.name }}" = macos ]; then
+            rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          fi
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+      - name: Check formatting
+        if: matrix.name == 'linux'
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build installers
+        working-directory: crates/gui
+        run: npx --yes "$TAURI_CLI" build --bundles ${{ matrix.bundles }} ${{ matrix.args }}
+      - name: Build command line tool
+        run: |
+          if [ "${{ matrix.name }}" = macos ]; then
+            # One program for both Intel and Apple Silicon.
+            cargo build --release --locked -p hideandseek --target x86_64-apple-darwin --target aarch64-apple-darwin
+            mkdir -p target/release
+            lipo -create -output target/release/hideandseek target/{x86_64,aarch64}-apple-darwin/release/hideandseek
+          else
+            cargo build --release --locked -p hideandseek
+          fi
+      - name: Collect files
+        run: |
+          mkdir dist
+          find target -path '*release/bundle/*' -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' -o -name '*.dmg' \) \
+            -exec cp {} dist/ \;
+          if [ "${{ matrix.name }}" = windows ]; then
+            cp target/release/hideandseek.exe dist/hideandseek-cli.exe
+          else
+            cp target/release/hideandseek "dist/hideandseek-cli-${{ matrix.name }}"
+          fi
+          ls -la dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hideandseek-${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -- * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes

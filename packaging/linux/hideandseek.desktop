@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=HideandSeek
+Comment=Hide, reveal and detect data in images and audio
+Exec=hideandseek-gui %f
+Icon=hideandseek
+Categories=Utility;
+Terminal=false
+StartupWMClass=hideandseek-gui

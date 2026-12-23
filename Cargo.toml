@@ -1,24 +1,27 @@
-[package]
-name = "hideandseek"
-version = "0.1.0"
-edition = "2021"
-description = "A CLI steganography tool for embedding and extracting hidden data in images and audio files"
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/cli", "crates/gui"]
+# A plain `cargo build` needs no GUI system libraries.
+default-members = ["crates/core", "crates/cli"]
 
-[dependencies]
-clap = { version = "4", features = ["derive"] }
-image = "0.25"
-hound = "3.5"
-aes-gcm = "0.10"
-chacha20poly1305 = "0.10"
-argon2 = "0.5"
-flate2 = "1"
-rand = "0.8"
-anyhow = "1"
-thiserror = "2"
-rpassword = "7"
-byteorder = "1"
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85"
+repository = "https://github.com/d4shkova/hideandseek"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
 [profile.release]
 opt-level = 3
 lto = true
 strip = true
+
+# Unoptimised crypto and image code makes tests painfully slow.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev.package.hideandseek-core]
+opt-level = 1

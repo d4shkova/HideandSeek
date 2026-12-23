@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-recovered"
+description = "Enables the save_recovered command without any pre-configured scope."
+commands.allow = ["save_recovered"]
+
+[[permission]]
+identifier = "deny-save-recovered"
+description = "Denies the save_recovered command without any pre-configured scope."
+commands.deny = ["save_recovered"]

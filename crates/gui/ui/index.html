@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>HideandSeek</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20h-5.500v-6h-5v6H4Z"/></symbol>
+  <symbol id="i-hide" viewBox="0 0 24 24"><path d="M3 12c2.5-4.3 5.5-6.5 9-6.500s6.5 2.2 9 6.500c-2.5 4.3-5.5 6.5-9 6.500S5.5 16.3 3 12ZM4 20 20 4"/></symbol>
+  <symbol id="i-seek" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16M7.5 15l4-5 3 3 5-6.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.500c0 4.3-2.8 7.5-7 9-4.2-1.5-7-4.7-7-9V6Z"/><path d="m9 12 2.2 2.200L15.2 10"/></symbol>
+  <symbol id="i-vault" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.500V8a4 4 0 0 1 8 0v2.5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.500v3M12 17.500v3M3.5 12h3M17.5 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m4 16 5-5 4 4 2-2 5 5"/><circle cx="15" cy="9" r="1.3"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3.500h8l4.5 4.500v12.500H6ZM14 3.500V8h4.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M3 12c2.5-4.3 5.5-6.5 9-6.500s6.5 2.2 9 6.500c-2.5 4.3-5.5 6.5-9 6.500S5.5 16.3 3 12Z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M4.5 19.500h15"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V4H4v11h5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 21 20H3ZM12 10v4.500M12 17v.3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-caret" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+  <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H5v16h5M10 12h10M16.5 8.5 20 12l-3.5 3.5"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+</svg>
+
+<aside>
+  <div class="brand"><svg aria-hidden="true"><use href="#i-eye"/></svg><div><strong>HideandSeek</strong><small>Steganography tool</small></div></div>
+  <nav aria-label="Sections">
+    <button data-go="home"><svg aria-hidden="true"><use href="#i-home"/></svg>Dashboard</button>
+    <button data-go="hide"><svg aria-hidden="true"><use href="#i-hide"/></svg>Hide Data</button>
+    <button data-go="seek"><svg aria-hidden="true"><use href="#i-seek"/></svg>Seek / Extract</button>
+    <button data-go="analyze"><svg aria-hidden="true"><use href="#i-chart"/></svg>Steganalysis</button>
+    <button data-go="clean"><svg aria-hidden="true"><use href="#i-shield"/></svg>Clean File</button>
+    <p>Planned</p>
+    <span class="later"><svg aria-hidden="true"><use href="#i-vault"/></svg>Stego Vault<em>Later</em></span>
+    <span class="later"><svg aria-hidden="true"><use href="#i-clock"/></svg>History<em>Later</em></span>
+    <span class="later"><svg aria-hidden="true"><use href="#i-gear"/></svg>Settings<em>Later</em></span>
+  </nav>
+  <div class="engine"><strong>Encryption</strong><span id="engine"></span></div>
+</aside>
+
+<div class="right">
+  <header>
+    <span class="crumb">Workspace <i>/</i> <strong id="crumb"></strong></span>
+    <div class="segmented" role="group" aria-label="Mode"><button data-go="hide">Hide (Encode)</button><button data-go="seek">Seek (Decode)</button></div>
+    <div class="tools">
+      <span id="busy" role="status" hidden><i class="spinner"></i>Working…</span>
+      <span class="badge" title="This app never connects to a network"><i class="dot"></i>Offline</span>
+      <button class="btn small" id="clear" title="Forget the open file, passwords, messages and anything recovered"><svg aria-hidden="true"><use href="#i-exit"/></svg>Clear session</button>
+    </div>
+  </header>
+
+  <main tabindex="-1">
+    <section data-page="home" data-title="Dashboard">
+      <h1>Dashboard</h1><p class="sub">Choose what you want to do, or drop a file anywhere in the window.</p>
+      <div class="tiles">
+        <button class="panel tile" data-go="hide"><svg aria-hidden="true"><use href="#i-hide"/></svg><h2>Hide Data</h2><span>Put messages and files inside an image or audio file.</span></button>
+        <button class="panel tile" data-go="seek"><svg aria-hidden="true"><use href="#i-seek"/></svg><h2>Seek / Extract</h2><span>Recover what someone hid with HideandSeek.</span></button>
+        <button class="panel tile" data-go="analyze"><svg aria-hidden="true"><use href="#i-chart"/></svg><h2>Steganalysis</h2><span>Check a file for data hidden by any tool.</span></button>
+        <button class="panel tile" data-go="clean"><svg aria-hidden="true"><use href="#i-shield"/></svg><h2>Clean File</h2><span>Save a copy with hidden data destroyed.</span></button>
+      </div>
+      <div class="home-file" data-slot="big"></div>
+      <div class="panel">
+        <h2>What Each Format Can Hold</h2>
+        <table><thead><tr><th>Format</th><th>How data is hidden</th><th>Room</th><th>Can you see or hear it?</th></tr></thead>
+        <tbody><tr><td>PNG, BMP</td><td>Lowest bit of each color value</td><td>About 375 KB per megapixel</td><td>No</td></tr>
+        <tr><td>WAV</td><td>Lowest bit of each audio sample</td><td>About 660 KB per minute of CD audio</td><td>No</td></tr>
+        <tr><td>JPEG, MP3</td><td>Added after the end of the image or audio</td><td>Up to 4 GB</td><td>No, but the file gets bigger</td></tr></tbody></table>
+      </div>
+    </section>
+
+    <section data-page="hide" data-title="Hide Data" hidden>
+      <h1>Hide Secret Data</h1><p class="sub">Put messages and files inside an image or audio file without visibly changing it.</p>
+      <div class="cols">
+        <form class="col" id="hide-form" autocomplete="off">
+          <div class="panel" data-drop="cover"><h2>1. Cover File</h2><div data-slot="cover"></div></div>
+          <div class="panel" data-drop="secret">
+            <h2>2. Secret Payload</h2>
+            <div class="segmented full" id="secret-tabs" role="group" aria-label="What to add"><button type="button" data-value="text" aria-pressed="true">Text Message</button><button type="button" data-value="file" aria-pressed="false">Attach File</button></div>
+            <textarea id="message" placeholder="Type a message to hide" aria-label="Message to hide" spellcheck="false"></textarea>
+            <div id="files"></div>
+            <button type="button" class="add" id="add-files"><svg aria-hidden="true"><use href="#i-plus"/></svg><span id="add-label">Add a file</span></button>
+            <div id="password-fields">
+              <label class="row"><span>Password</span><span class="input"><input type="password" id="password" autocomplete="new-password" spellcheck="false"><button type="button" class="peek" aria-label="Show password" aria-pressed="false"><svg aria-hidden="true"><use href="#i-eye"/></svg></button></span></label>
+              <label class="row"><span>Repeat password</span><span class="input"><input type="password" id="password2" autocomplete="new-password" spellcheck="false"></span></label>
+              <p class="note" id="password-hint"></p>
+            </div>
+          </div>
+          <div class="panel">
+            <h2>3. Encoding Options</h2>
+            <label class="row"><span>Encryption</span><select id="algorithm"><option value="xchacha20">XChaCha20-Poly1305 (recommended)</option><option value="aes256">AES-256-GCM</option><option value="chacha20">ChaCha20-Poly1305</option><option value="">None: anyone can read it</option></select></label>
+            <label class="row"><span>Compress first</span><input type="checkbox" class="switch" id="compress" checked></label>
+            <div class="row"><span>Space needed</span><div class="meter" id="meter"><i></i></div><small id="meter-text"></small></div>
+          </div>
+          <button class="cta" type="submit"><svg aria-hidden="true"><use href="#i-vault"/></svg>Encode &amp; Hide</button>
+        </form>
+        <div class="col">
+          <div class="panel grow">
+            <h2>Output &amp; Analysis</h2>
+            <div class="empty" id="output-empty"><svg aria-hidden="true"><use href="#i-img"/></svg><strong id="output-hint">Your result will appear here</strong><small>You can compare it with the original before saving.</small></div>
+            <div id="output" hidden>
+              <div class="versus"><div class="card"><small>Original</small><div class="picture" id="before"></div></div><span>vs</span><div class="card"><small>With hidden data</small><div class="picture" id="after"></div></div></div>
+              <div class="card" id="map-card"><small>Difference map, changes amplified so you can see them</small><div class="map"><img id="map" alt="Map of changed pixels"></div><small id="map-text"></small></div>
+              <p class="note" id="no-map"></p>
+              <h3>Measurements</h3>
+              <dl class="metrics" id="metrics"></dl>
+            </div>
+          </div>
+          <div class="panel" id="export" hidden>
+            <h2>Export</h2>
+            <div class="ready"><svg aria-hidden="true"><use href="#i-check"/></svg><div class="grow"><strong id="export-name"></strong><small id="export-state"></small></div></div>
+            <div class="buttons"><button class="btn solid" id="save-encoded"><svg aria-hidden="true"><use href="#i-down"/></svg>Save file</button><button class="btn" id="copy-hash"><svg aria-hidden="true"><use href="#i-copy"/></svg>Copy hash</button><button class="btn" id="analyze-result"><svg aria-hidden="true"><use href="#i-chart"/></svg>Analyze it</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section data-page="seek" data-title="Seek / Extract" hidden>
+      <h1>Seek Hidden Data</h1><p class="sub">Open a file made with HideandSeek and recover what is inside.</p>
+      <div class="cols">
+        <form class="col" id="unlock" autocomplete="off">
+          <div class="panel" data-drop="cover"><h2>1. File to Search</h2><div data-slot="search"></div></div>
+          <div class="panel" id="unlock-panel" hidden>
+            <h2>2. Unlock</h2>
+            <label class="row"><span>Password</span><span class="input"><input type="password" id="seek-password" autocomplete="off" spellcheck="false"><button type="button" class="peek" aria-label="Show password" aria-pressed="false"><svg aria-hidden="true"><use href="#i-eye"/></svg></button></span></label>
+            <p class="note">Items can have different passwords. Enter them one at a time; what you have already opened stays open.</p>
+          </div>
+          <div class="panel" id="inside" hidden>
+            <h2>What Is Inside</h2>
+            <table><thead><tr><th>Item</th><th>Encryption</th><th>Stored size</th></tr></thead><tbody></tbody></table>
+          </div>
+          <button class="cta" type="submit" id="unlock-go" hidden><svg aria-hidden="true"><use href="#i-seek"/></svg>Unlock &amp; Extract</button>
+        </form>
+        <div class="col"><div class="panel grow"><h2>Recovered Items</h2><div id="items" class="list"></div></div></div>
+      </div>
+    </section>
+
+    <section data-page="analyze" data-title="Steganalysis" hidden>
+      <h1>Steganalysis</h1><p class="sub">Look for signs of data hidden by any tool, not only HideandSeek.</p>
+      <div class="cols">
+        <div class="col">
+          <div class="panel" data-drop="cover"><h2>File</h2><div data-slot="analyze"></div></div>
+          <div class="panel grow" id="entropy" hidden>
+            <div class="title"><h2>Entropy Across the File</h2><div class="segmented" id="chart-mode" role="group" aria-label="Show entropy as"><button data-value="chart" aria-pressed="true">Chart</button><button data-value="table" aria-pressed="false">Table</button></div></div>
+            <div id="chart"></div>
+            <div id="chart-table" hidden><table><thead><tr><th>Position in file</th><th>Bits per byte</th></tr></thead><tbody></tbody></table></div>
+            <p class="note">Bits per byte. Encrypted or compressed data sits near 8.</p>
+          </div>
+        </div>
+        <div class="col">
+          <div class="panel grow"><h2>Findings</h2><div id="findings" class="list"></div><p class="note">No scan can prove a file is clean.</p></div>
+          <div class="panel" id="next-step" hidden><h2>Next Step</h2><div class="buttons"><button class="btn solid" data-go="clean"><svg aria-hidden="true"><use href="#i-shield"/></svg>Make a clean copy</button><button class="btn" data-go="seek"><svg aria-hidden="true"><use href="#i-seek"/></svg>Open in Seek</button></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section data-page="clean" data-title="Clean File" hidden>
+      <h1>Clean File</h1><p class="sub">Save a copy with hidden data destroyed. The original is not changed.</p>
+      <div class="cols">
+        <div class="col">
+          <div class="panel" data-drop="cover"><h2>File to Clean</h2><div data-slot="clean"></div></div>
+          <div class="panel" id="clean-info" hidden><h2>What Will Happen</h2><p id="clean-text"></p></div>
+          <button class="cta" id="clean-go" hidden><svg aria-hidden="true"><use href="#i-shield"/></svg>Clean &amp; Save</button>
+        </div>
+        <div class="col"><div class="panel grow"><h2>Result</h2><div id="clean-result" class="list"></div></div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" role="status" hidden><span id="toast-text"></span><button id="toast-action" hidden></button><button id="toast-close" aria-label="Dismiss"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+</body>
+</html>
