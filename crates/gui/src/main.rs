@@ -27,9 +27,10 @@ fn main() {
             commands::startup,
             commands::choose_carrier,
             commands::accept_drop,
-            commands::choose_secret,
-            commands::forget_secret,
-            commands::hide,
+            commands::add_secrets,
+            commands::remove_secret,
+            commands::encode,
+            commands::save_encoded,
             commands::open_result,
             commands::reveal,
             commands::save_recovered,
@@ -49,13 +50,13 @@ fn main() {
                 DragDropEvent::Leave => {
                     let _ = window.emit("drag", false);
                 }
-                DragDropEvent::Drop { paths, .. } => {
+                DragDropEvent::Drop { paths, position } => {
+                    let state = window.state::<Mutex<Session>>();
+                    session::lock(&state).dropped = paths.clone();
+                    // Tell the page only where the files landed, not what they are.
+                    let at = position.to_logical::<f64>(window.scale_factor().unwrap_or(1.0));
                     let _ = window.emit("drag", false);
-                    if let Some(path) = paths.first() {
-                        let state = window.state::<Mutex<Session>>();
-                        session::lock(&state).dropped = Some(path.clone());
-                        let _ = window.emit("dropped", ());
-                    }
+                    let _ = window.emit("dropped", (at.x, at.y));
                 }
                 _ => {}
             }
@@ -63,9 +64,9 @@ fn main() {
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("HideandSeek")
-                .inner_size(1280.0, 860.0)
-                .min_inner_size(900.0, 640.0)
-                .background_color(tauri::window::Color(23, 24, 34, 255))
+                .inner_size(1360.0, 910.0)
+                .min_inner_size(1040.0, 660.0)
+                .background_color(tauri::window::Color(3, 7, 18, 255))
                 .incognito(true) // keep nothing on disk
                 .on_navigation(|url| {
                     url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")

@@ -1,6 +1,7 @@
 //! Engine shared by the HideandSeek command line tool and desktop app.
 
 pub mod analyze;
+pub mod compare;
 mod compress;
 pub mod crypto;
 pub mod error;

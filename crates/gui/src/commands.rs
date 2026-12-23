@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use hideandseek_core::analyze::{self as analysis, Severity};
 use hideandseek_core::fsutil::{safe_filename, unused_path, write_atomic};
@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
-use crate::session::{self, display_name, lock, CarrierView, OpenCarrier, Reveal, Session};
+use crate::session::{
+    self, display_name, lock, suggested_name, CarrierView, EncodeView, Encoded, OpenCarrier,
+    Reveal, Session,
+};
 
 type Shared<'a> = State<'a, Mutex<Session>>;
 type Reply<T> = Result<T, String>;
@@ -71,13 +74,12 @@ fn ask_save_copy(
 ) -> Reply<Option<PathBuf>> {
     let format = open.carrier.format();
     let extensions = format.extensions();
-    let stem = open.path.file_stem().unwrap_or_default().to_string_lossy();
     ask_save(
         app,
         window,
         title,
         Some(&open.path),
-        &format!("{stem}-{suffix}.{}", extensions[0]),
+        &suggested_name(open, suffix),
         Some((format.name(), extensions)),
     )
 }
@@ -111,57 +113,74 @@ pub struct SecretView {
     size: u64,
 }
 
-fn set_secret(state: &Mutex<Session>, path: PathBuf) -> Reply<SecretView> {
-    let meta = std::fs::metadata(&path).map_err(text)?;
-    if !meta.is_file() {
-        return Err("Only single files can be hidden. Zip a folder first".into());
+fn secret_views(session: &Session) -> Vec<SecretView> {
+    session
+        .secrets
+        .iter()
+        .map(|path| SecretView {
+            name: display_name(path),
+            size: std::fs::metadata(path).map_or(0, |m| m.len()),
+        })
+        .collect()
+}
+
+/// Queue files to be hidden, ignoring ones already queued.
+fn queue(state: &Mutex<Session>, paths: Vec<PathBuf>) -> Reply<Vec<SecretView>> {
+    if paths.iter().any(|p| !p.is_file()) {
+        return Err("Only files can be hidden. Zip a folder first".into());
     }
-    let view = SecretView {
-        name: display_name(&path),
-        size: meta.len(),
-    };
-    lock(state).secret = Some(path);
-    Ok(view)
+    let mut session = lock(state);
+    for path in paths {
+        if !session.secrets.contains(&path) {
+            session.secrets.push(path);
+        }
+    }
+    Ok(secret_views(&session))
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Dropped {
     Carrier(CarrierView),
-    Secret(SecretView),
+    Secrets(Vec<SecretView>),
 }
 
-/// Use the file just dropped on the window, as the page's current view dictates.
+/// Use the files just dropped on the window; the page knows what they landed on.
 #[tauri::command(async)]
 pub fn accept_drop(as_secret: bool, state: Shared) -> Reply<Option<Dropped>> {
-    let Some(path) = lock(&state).dropped.take() else {
+    let paths = std::mem::take(&mut lock(&state).dropped);
+    if as_secret {
+        return queue(&state, paths).map(|s| Some(Dropped::Secrets(s)));
+    }
+    let Some(path) = paths.into_iter().next() else {
         return Ok(None);
     };
-    Ok(Some(if as_secret {
-        Dropped::Secret(set_secret(&state, path)?)
-    } else {
-        Dropped::Carrier(load(&state, path)?)
-    }))
+    load(&state, path).map(|c| Some(Dropped::Carrier(c)))
 }
 
 #[tauri::command(async)]
-pub fn choose_secret(
+pub fn add_secrets(
     app: AppHandle,
     window: WebviewWindow,
     state: Shared,
-) -> Reply<Option<SecretView>> {
+) -> Reply<Option<Vec<SecretView>>> {
     let picked = dialog(&app, &window)
-        .set_title("Choose the file to hide")
-        .blocking_pick_file();
-    let Some(path) = picked else {
+        .set_title("Choose files to hide")
+        .blocking_pick_files();
+    let Some(paths) = picked else {
         return Ok(None);
     };
-    set_secret(&state, path.into_path().map_err(|e| e.to_string())?).map(Some)
+    let paths: Result<Vec<_>, _> = paths.into_iter().map(|p| p.into_path()).collect();
+    queue(&state, paths.map_err(|e| e.to_string())?).map(Some)
 }
 
 #[tauri::command(async)]
-pub fn forget_secret(state: Shared) {
-    lock(&state).secret = None;
+pub fn remove_secret(position: usize, state: Shared) -> Vec<SecretView> {
+    let mut session = lock(&state);
+    if position < session.secrets.len() {
+        session.secrets.remove(position);
+    }
+    secret_views(&session)
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -183,69 +202,88 @@ impl From<Algorithm> for EncryptionAlgorithm {
 }
 
 #[derive(Deserialize)]
-pub struct HideRequest {
-    message: Option<String>,
-    encrypt: bool,
-    algorithm: Algorithm,
+pub struct EncodeRequest {
+    /// May be empty when only files are being hidden.
+    message: String,
+    /// `None` leaves the data unencrypted.
+    algorithm: Option<Algorithm>,
     password: String,
     compress: bool,
 }
 
-/// Hide the message, or the chosen file when it is `None`. Returns the saved
-/// file's name, or `None` if the user cancelled.
+/// Hide the message and queued files, keeping the result in memory until saved.
 #[tauri::command(async)]
-pub fn hide(
-    app: AppHandle,
-    window: WebviewWindow,
-    state: Shared,
-    request: HideRequest,
-) -> Reply<Option<String>> {
-    let HideRequest {
-        message,
-        encrypt,
-        algorithm,
-        password,
-        compress,
-    } = request;
-    let message = message.map(Zeroizing::new);
-    let password = Zeroizing::new(password);
-    if encrypt && password.is_empty() {
+pub fn encode(state: Shared, request: EncodeRequest) -> Reply<EncodeView> {
+    let message = Zeroizing::new(request.message);
+    let password = Zeroizing::new(request.password);
+    if request.algorithm.is_some() && password.is_empty() {
         return Err(text(HideAndSeekError::PasswordRequired));
     }
-    let (open, secret_path) = {
-        let session = lock(&state);
-        (session.current()?, session.secret.clone())
+    let (open, paths) = {
+        let mut session = lock(&state);
+        session.encoded = None;
+        (session.current()?, session.secrets.clone())
     };
+    if message.is_empty() && paths.is_empty() {
+        return Err("Type a message or attach a file first".into());
+    }
 
-    let (data, filename) = match message {
-        Some(m) if m.is_empty() => return Err("Type a message to hide".into()),
-        Some(m) => (Zeroizing::new(m.as_bytes().to_vec()), None),
-        None => {
-            let path = secret_path.ok_or("Choose a file to hide")?;
-            let data = std::fs::read(&path).map_err(text)?;
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            (Zeroizing::new(data), Some(name.into_owned()))
-        }
-    };
-    let secret = Secret {
-        data: &data,
-        filename: filename.as_deref(),
-    };
+    let mut files = Vec::new();
+    for path in &paths {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let data = std::fs::read(path).map_err(|e| format!("{}: {e}", display_name(path)))?;
+        files.push((name.into_owned(), Zeroizing::new(data)));
+    }
+    let mut secrets = Vec::new();
+    if !message.is_empty() {
+        secrets.push(Secret {
+            data: message.as_bytes(),
+            filename: None,
+        });
+    }
+    secrets.extend(files.iter().map(|(name, data)| Secret {
+        data,
+        filename: Some(name),
+    }));
     let protection = Protection {
-        encryption: encrypt.then(|| (algorithm.into(), password.as_str())),
-        compress,
+        encryption: request.algorithm.map(|a| (a.into(), password.as_str())),
+        compress: request.compress,
     };
-    // Do the work first so problems show up before the user picks a name.
-    let format = open.carrier.format();
-    let output = open
-        .carrier
-        .hide(&secret, &protection, format)
-        .map_err(text)?;
+    let (bytes, view) = session::encode(&open, &secrets, &protection).map_err(text)?;
 
-    let Some(path) = ask_save_copy(&app, &window, "Save the new file", &open, "copy")? else {
+    let mut session = lock(&state);
+    // Drop the result if another file was opened in the meantime.
+    if !session.is_current(&open) {
+        return Err("Another file was opened before this finished".into());
+    }
+    session.encoded = Some(Encoded {
+        source: open,
+        bytes,
+    });
+    Ok(view)
+}
+
+/// Save what `encode` made. Returns the file's name, or `None` if cancelled.
+#[tauri::command(async)]
+pub fn save_encoded(app: AppHandle, window: WebviewWindow, state: Shared) -> Reply<Option<String>> {
+    let source = match &lock(&state).encoded {
+        Some(encoded) => encoded.source.clone(),
+        None => return Err("Encode something first".into()),
+    };
+    let Some(path) = ask_save_copy(&app, &window, "Save the new file", &source, "copy")? else {
         return Ok(None);
     };
-    finish(&state, &open, path, &output).map(Some)
+    // Taken out while writing so the lock is not held during disk access.
+    let encoded = lock(&state)
+        .encoded
+        .take()
+        .ok_or("Encode something first")?;
+    let result = finish(&state, &encoded.source, path, &encoded.bytes);
+    let mut session = lock(&state);
+    if session.is_current(&encoded.source) {
+        session.encoded = Some(encoded);
+    }
+    result.map(Some)
 }
 
 /// Write a changed carrier and remember it for `open_result`.
@@ -263,7 +301,7 @@ fn finish(state: &Mutex<Session>, open: &OpenCarrier, path: PathBuf, data: &[u8]
     Ok(name)
 }
 
-/// Switch to the file most recently saved by `hide` or `sanitize`.
+/// Switch to the file most recently saved by `save_encoded` or `sanitize`.
 #[tauri::command(async)]
 pub fn open_result(state: Shared) -> Reply<CarrierView> {
     let path = lock(&state).last_output.clone();
@@ -283,11 +321,7 @@ pub fn reveal(state: Shared, password: String) -> Reply<Reveal> {
 
     let mut session = lock(&state);
     // Drop the results if another file was opened in the meantime.
-    if session
-        .carrier
-        .as_ref()
-        .is_some_and(|c| Arc::ptr_eq(c, &open))
-    {
+    if session.is_current(&open) {
         session.recovered = recovered;
     }
     result.map_err(text)
@@ -360,11 +394,7 @@ pub fn analyze(state: Shared) -> Reply<Vec<FindingView>> {
         .collect();
 
     let mut session = lock(&state);
-    if session
-        .carrier
-        .as_ref()
-        .is_some_and(|c| Arc::ptr_eq(c, &open))
-    {
+    if session.is_current(&open) {
         session.findings = findings;
     }
     Ok(view)
@@ -418,7 +448,7 @@ pub fn sanitize(
     }))
 }
 
-/// Forget the open file, chosen secret and everything recovered.
+/// Forget the open file, queued files, encoded result and everything recovered.
 #[tauri::command(async)]
 pub fn clear_session(state: Shared) {
     let mut session = lock(&state);

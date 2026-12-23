@@ -8,22 +8,32 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
 use hideandseek_core::analyze::{entropy_profile, Finding};
+use hideandseek_core::compare::{compare, difference_map};
 use hideandseek_core::fsutil::printable;
-use hideandseek_core::payload::{self, Recovered};
+use hideandseek_core::payload::{self, Protection, Recovered, Secret};
 use hideandseek_core::stego::lsb;
-use hideandseek_core::{info, Carrier, HideAndSeekError};
+use hideandseek_core::{info, Carrier, CarrierFormat, HideAndSeekError};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 #[derive(Default)]
 pub struct Session {
     pub startup_file: Option<PathBuf>,
-    pub dropped: Option<PathBuf>,
+    pub dropped: Vec<PathBuf>,
     pub carrier: Option<Arc<OpenCarrier>>,
-    pub secret: Option<PathBuf>,
+    /// Files waiting to be hidden, in the order shown.
+    pub secrets: Vec<PathBuf>,
+    /// Encoded but not necessarily saved yet.
+    pub encoded: Option<Encoded>,
     /// Payloads opened so far, by 1-based position. Wiped from memory on drop.
     pub recovered: BTreeMap<usize, Recovered>,
     pub findings: Vec<Finding>,
     pub last_output: Option<PathBuf>,
+}
+
+pub struct Encoded {
+    pub source: Arc<OpenCarrier>,
+    pub bytes: Vec<u8>,
 }
 
 pub struct OpenCarrier {
@@ -40,10 +50,15 @@ impl Session {
         self.carrier.clone().ok_or("Open a file first".into())
     }
 
+    pub fn is_current(&self, open: &Arc<OpenCarrier>) -> bool {
+        self.carrier.as_ref().is_some_and(|c| Arc::ptr_eq(c, open))
+    }
+
     /// Switch files, forgetting everything tied to the previous one.
     pub fn set_carrier(&mut self, carrier: OpenCarrier) {
         self.recovered.clear();
         self.findings.clear();
+        self.encoded = None;
         self.carrier = Some(Arc::new(carrier));
     }
 }
@@ -55,6 +70,8 @@ pub struct CarrierView {
     format: &'static str,
     method: &'static str,
     file_size: usize,
+    /// Width and height in pixels, for images.
+    dimensions: Option<(u32, u32)>,
     capacity: Option<usize>,
     used: usize,
     payloads: Vec<PayloadView>,
@@ -85,6 +102,7 @@ impl OpenCarrier {
 fn view(path: &Path, carrier: &Carrier) -> Result<CarrierView, HideAndSeekError> {
     let info = info::inspect(carrier)?;
     let payloads = info.payloads.into_iter().enumerate();
+    let (preview, dimensions) = preview(carrier).unzip();
     Ok(CarrierView {
         name: display_name(path),
         format: info.format.name(),
@@ -102,25 +120,30 @@ fn view(path: &Path, carrier: &Carrier) -> Result<CarrierView, HideAndSeekError>
                 encryption: p.encryption,
             })
             .collect(),
-        preview: preview(carrier),
+        preview,
+        dimensions,
         entropy: entropy_profile(carrier.bytes(), 72),
     })
 }
 
-fn preview(carrier: &Carrier) -> Option<String> {
+/// A small PNG of an image as a data URL, and the full image's dimensions.
+pub fn preview(carrier: &Carrier) -> Option<(String, (u32, u32))> {
     if !carrier.format().is_image() {
         return None;
     }
     let (img, _) = lsb::decode(carrier.bytes()).ok()?;
+    let dimensions = (img.width(), img.height());
     let small = if img.width() > 900 || img.height() > 600 {
         img.thumbnail(900, 600)
     } else {
         img
     };
+    Some((data_url(small.to_rgba8().into())?, dimensions))
+}
+
+pub fn data_url(img: image::DynamicImage) -> Option<String> {
     let mut png = Cursor::new(Vec::new());
-    image::DynamicImage::from(small.to_rgba8())
-        .write_to(&mut png, image::ImageFormat::Png)
-        .ok()?;
+    img.write_to(&mut png, image::ImageFormat::Png).ok()?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
     Some(format!("data:image/png;base64,{encoded}"))
 }
@@ -205,6 +228,85 @@ pub fn reveal(
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncodeView {
+    /// Suggested file name.
+    name: String,
+    sha256: String,
+    added: usize,
+    used: usize,
+    capacity: Option<usize>,
+    change: Option<Change>,
+    preview: Option<String>,
+    map: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Change {
+    psnr: Option<f64>,
+    largest: u32,
+    peak: f64,
+    extent: f64,
+}
+
+/// Hide `secrets`, then prove they can be read back and measure what changed.
+pub fn encode(
+    source: &OpenCarrier,
+    secrets: &[Secret],
+    protection: &Protection,
+) -> Result<(Vec<u8>, EncodeView), HideAndSeekError> {
+    let before = &source.carrier;
+    let format = before.format();
+    let after = Carrier::from_bytes(format, before.hide(secrets, protection, format)?);
+
+    let blob = after.extract()?;
+    let entries = payload::list(&blob);
+    let password = protection.encryption.map(|(_, password)| password);
+    let new = &entries[entries.len().saturating_sub(secrets.len())..];
+    let mut intact = new.len() == secrets.len();
+    for (entry, secret) in new.iter().zip(secrets) {
+        intact &= *entry.open(password)?.data == secret.data;
+    }
+    if !intact {
+        return Err(HideAndSeekError::InvalidHeader(
+            "the read-back test failed, so nothing was kept".into(),
+        ));
+    }
+
+    let map = if matches!(format, CarrierFormat::Png | CarrierFormat::Bmp) {
+        data_url(difference_map(before, &after, 1000, 260)?.into())
+    } else {
+        None
+    };
+    let view = EncodeView {
+        name: suggested_name(source, "copy"),
+        sha256: Sha256::digest(after.bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+        added: after.bytes().len().saturating_sub(before.bytes().len()),
+        used: blob.len(),
+        capacity: after.capacity()?,
+        change: compare(before, &after)?.map(|d| Change {
+            psnr: d.psnr,
+            largest: d.largest,
+            peak: d.peak,
+            extent: d.extent,
+        }),
+        preview: preview(&after).map(|(url, _)| url),
+        map,
+    };
+    Ok((after.into_bytes(), view))
+}
+
+/// Name for a changed copy, such as `photo-copy.png`.
+pub fn suggested_name(open: &OpenCarrier, suffix: &str) -> String {
+    let stem = open.path.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = open.carrier.format().extensions()[0];
+    printable(&format!("{stem}-{suffix}.{extension}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,5 +342,31 @@ mod tests {
         assert_eq!((right.locked.len(), right.unlocked_now), (0, 1));
         assert_eq!(right.items[1].filename.as_deref(), Some("secret.txt"));
         assert!(right.items[1].text.is_none());
+    }
+
+    #[test]
+    fn encode_reports_on_every_format() {
+        for ext in ["png", "bmp", "jpg", "wav", "mp3"] {
+            let (open, _) = OpenCarrier::load(fixture(ext)).unwrap();
+            let secrets = [Secret {
+                data: b"hello",
+                filename: None,
+            }];
+            let protection = Protection {
+                encryption: Some((
+                    hideandseek_core::EncryptionAlgorithm::XChaCha20Poly1305,
+                    "p",
+                )),
+                compress: true,
+            };
+            let (bytes, view) = encode(&open, &secrets, &protection).unwrap();
+            assert_eq!(view.name, format!("v1-copy.{ext}"));
+            assert_eq!(view.sha256.len(), 64);
+            let image = matches!(ext, "png" | "bmp");
+            assert_eq!(view.map.is_some(), image, "{ext}");
+            assert_eq!(view.change.is_none(), matches!(ext, "jpg" | "mp3"));
+            let after = Carrier::from_bytes(open.carrier.format(), bytes);
+            assert_eq!(payload::list(&after.extract().unwrap()).len(), 3);
+        }
     }
 }

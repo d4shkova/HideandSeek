@@ -17,6 +17,7 @@ hideandseek-core = { path = "../core" }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 

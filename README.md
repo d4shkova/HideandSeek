@@ -104,7 +104,14 @@ npx @tauri-apps/cli@2 build
 
 ## Desktop App
 
-Open or drop in an image or audio file, then pick **Hide**, **Reveal**, **Analyze** or **Sanitize**. The original file is never changed unless you choose to save over it.
+Open or drop in an image or audio file, then pick a screen:
+
+- **Hide Data**: hide a message and any number of files in one go. Before saving you see the original beside the result, a map of what changed, measurements, and a SHA-256 hash to copy. The app reads everything back out first, so a result that would not open is never offered.
+- **Seek / Extract**: list what is inside a file, unlock it, then copy or save it.
+- **Steganalysis**: look for data hidden by any tool.
+- **Clean File**: save a copy with hidden data destroyed.
+
+The original file is never changed unless you choose to save over it.
 
 How it is locked down:
 

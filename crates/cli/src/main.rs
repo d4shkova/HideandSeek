@@ -77,7 +77,7 @@ fn cmd_embed(args: cli::EmbedArgs, verbosity: Verbosity) -> Result<()> {
         compress: args.compress,
     };
     let output = carrier
-        .hide(&secret, &protection, format)
+        .hide(&[secret], &protection, format)
         .context("failed to embed data into carrier")?;
     save(&args.output, &output)?;
 

@@ -114,6 +114,15 @@ impl Carrier {
         Ok(Self { format, bytes })
     }
 
+    /// Wrap bytes already known to be in `format`, such as the output of `hide`.
+    pub fn from_bytes(format: CarrierFormat, bytes: Vec<u8>) -> Self {
+        Self { format, bytes }
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
     pub fn format(&self) -> CarrierFormat {
         self.format
     }
@@ -170,10 +179,10 @@ impl Carrier {
         }
     }
 
-    /// Hide a secret, keeping any payloads already present. Returns the new file.
+    /// Hide secrets, keeping any payloads already present. Returns the new file.
     pub fn hide(
         &self,
-        secret: &Secret,
+        secrets: &[Secret],
         protection: &Protection,
         output: CarrierFormat,
     ) -> Result<Vec<u8>, HideAndSeekError> {
@@ -182,7 +191,9 @@ impl Carrier {
             Err(HideAndSeekError::NoDataFound) => Vec::new(),
             Err(e) => return Err(e),
         };
-        blob.extend(payload::seal(secret, protection)?);
+        for secret in secrets {
+            blob.extend(payload::seal(secret, protection)?);
+        }
         match self.format {
             CarrierFormat::Png | CarrierFormat::Bmp => lsb::embed(&self.bytes, &blob, output),
             CarrierFormat::Wav => wav::embed(&self.bytes, &blob),

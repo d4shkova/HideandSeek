@@ -124,6 +124,12 @@ pub fn sanitize(bytes: &[u8]) -> Result<Vec<u8>, HideAndSeekError> {
     Ok(out)
 }
 
+/// Largest value a sample can take, counting from zero.
+pub fn peak(bytes: &[u8]) -> Result<f64, HideAndSeekError> {
+    let bits = parse(bytes)?.sample_bytes as i32 * 8;
+    Ok(2f64.powi(bits) - 1.0)
+}
+
 /// Low 16 bits of each sample in embedding order, for statistical analysis.
 pub fn samples(bytes: &[u8]) -> Result<Vec<u16>, HideAndSeekError> {
     let layout = parse(bytes)?;

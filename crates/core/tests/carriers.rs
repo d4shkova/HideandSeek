@@ -54,7 +54,7 @@ fn appending_keeps_earlier_payloads() {
             compress: true,
         };
         let bytes = old
-            .hide(&text(b"third"), &protection, old.format())
+            .hide(&[text(b"third")], &protection, old.format())
             .unwrap();
         let blob = load(&bytes, ext).extract().unwrap();
         let entries = payload::list(&blob);
@@ -92,14 +92,14 @@ fn capacity_is_exact() {
             .len();
         let fits = vec![0xA5; cap - overhead];
         let bytes = c
-            .hide(&text(&fits), &Protection::default(), c.format())
+            .hide(&[text(&fits)], &Protection::default(), c.format())
             .unwrap();
         let blob = load(&bytes, ext).extract().unwrap();
         assert_eq!(*payload::list(&blob)[0].open(None).unwrap().data, fits);
 
         let too_big = vec![0xA5; cap - overhead + 1];
         assert!(matches!(
-            c.hide(&text(&too_big), &Protection::default(), c.format()),
+            c.hide(&[text(&too_big)], &Protection::default(), c.format()),
             Err(HideAndSeekError::CapacityExceeded { .. })
         ));
         // Compression can make an oversized payload fit.
@@ -107,7 +107,7 @@ fn capacity_is_exact() {
             compress: true,
             ..Default::default()
         };
-        assert!(c.hide(&text(&too_big), &squash, c.format()).is_ok());
+        assert!(c.hide(&[text(&too_big)], &squash, c.format()).is_ok());
     }
 }
 
@@ -120,7 +120,7 @@ fn trailing_content_survives_embedding() {
     let c = load(&mp3, "mp3");
     assert!(analyze(&c).is_empty(), "a normal tag is not suspicious");
     let hidden = c
-        .hide(&text(b"x"), &Protection::default(), c.format())
+        .hide(&[text(b"x")], &Protection::default(), c.format())
         .unwrap();
     assert!(hidden.ends_with(&tag));
     let cleaned = load(&hidden, "mp3").sanitize(c.format()).unwrap();
@@ -130,7 +130,7 @@ fn trailing_content_survives_embedding() {
     jpg.extend_from_slice(b"motion photo video");
     let c = load(&jpg, "jpg");
     let hidden = c
-        .hide(&text(b"x"), &Protection::default(), c.format())
+        .hide(&[text(b"x")], &Protection::default(), c.format())
         .unwrap();
     assert!(hidden.ends_with(b"motion photo video"));
     assert!(load(&hidden, "jpg").extract().is_ok());
@@ -140,7 +140,7 @@ fn trailing_content_survives_embedding() {
 fn wav_changes_only_low_bits() {
     let c = clean("wav");
     let hidden = c
-        .hide(&text(b"hello"), &Protection::default(), c.format())
+        .hide(&[text(b"hello")], &Protection::default(), c.format())
         .unwrap();
     assert_eq!(hidden.len(), c.bytes().len());
     assert!(hidden.iter().zip(c.bytes()).all(|(a, b)| a ^ b <= 1));
@@ -155,7 +155,11 @@ fn opaque_images_stay_opaque() {
     rgb.save(&path).unwrap();
     let c = Carrier::open(&path).unwrap();
     let hidden = c
-        .hide(&text(b"hello"), &Protection::default(), CarrierFormat::Png)
+        .hide(
+            &[text(b"hello")],
+            &Protection::default(),
+            CarrierFormat::Png,
+        )
         .unwrap();
     let img = image::load_from_memory(&hidden).unwrap();
     assert!(!img.color().has_alpha());
@@ -195,7 +199,7 @@ fn mangled_files_do_not_panic() {
         let _ = info::inspect(&c);
         let _ = analyze(&c);
         let _ = c.sanitize(c.format());
-        let _ = c.hide(&text(b"x"), &Protection::default(), c.format());
+        let _ = c.hide(&[text(b"x")], &Protection::default(), c.format());
     };
     for ext in FORMATS {
         let good = std::fs::read(fixture(ext)).unwrap();
@@ -215,5 +219,36 @@ fn mangled_files_do_not_panic() {
         }
         exercise(b"", ext);
         exercise(b"ID3\x03\0\0\0\0\x7f\x7f", ext);
+    }
+}
+
+#[test]
+fn several_secrets_at_once_and_measured_changes() {
+    use hideandseek_core::compare::{compare, difference_map};
+    for ext in FORMATS {
+        let c = clean(ext);
+        let file = Secret {
+            data: b"contents",
+            filename: Some("a.txt"),
+        };
+        let out = c
+            .hide(&[text(b"one"), file], &Protection::default(), c.format())
+            .unwrap();
+        let out = Carrier::from_bytes(c.format(), out);
+        assert_eq!(payload::list(&out.extract().unwrap()).len(), 2, "{ext}");
+
+        match compare(&c, &out).unwrap() {
+            Some(d) => {
+                assert_eq!(d.largest, 1, "{ext}");
+                assert!(d.psnr.unwrap() > 50.0 && d.extent > 0.0 && d.extent < 0.2);
+            }
+            None => assert!(matches!(ext, "jpg" | "mp3")),
+        }
+        if ext == "png" {
+            let map = difference_map(&c, &out, 48, 48).unwrap();
+            assert_eq!(map.dimensions(), (48, 48));
+            assert!(map.get_pixel(0, 0).0.contains(&255));
+            assert_eq!(map.get_pixel(0, 47).0, [0, 0, 0]);
+        }
     }
 }
