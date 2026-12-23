@@ -61,19 +61,26 @@ jobs:
         working-directory: crates/gui
         run: npx --yes "$TAURI_CLI" build --bundles ${{ matrix.bundles }} ${{ matrix.args }}
       - name: Build command line tool
-        run: cargo build --release --locked -p hideandseek ${{ matrix.args }}
+        run: |
+          if [ "${{ matrix.name }}" = macos ]; then
+            # One program for both Intel and Apple Silicon.
+            cargo build --release --locked -p hideandseek --target x86_64-apple-darwin --target aarch64-apple-darwin
+            mkdir -p target/release
+            lipo -create -output target/release/hideandseek target/{x86_64,aarch64}-apple-darwin/release/hideandseek
+          else
+            cargo build --release --locked -p hideandseek
+          fi
       - name: Collect files
         run: |
           mkdir dist
           find target -path '*release/bundle/*' -type f \
             \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' -o -name '*.dmg' \) \
             -exec cp {} dist/ \;
-          find target -maxdepth 3 -path '*release/*' -type f \( -name hideandseek -o -name hideandseek.exe \) | while read -r f; do
-            case "$f" in
-              *.exe) cp "$f" dist/hideandseek-cli.exe ;;
-              *) cp "$f" "dist/hideandseek-cli-${{ matrix.name }}" ;;
-            esac
-          done
+          if [ "${{ matrix.name }}" = windows ]; then
+            cp target/release/hideandseek.exe dist/hideandseek-cli.exe
+          else
+            cp target/release/hideandseek "dist/hideandseek-cli-${{ matrix.name }}"
+          fi
           ls -la dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
