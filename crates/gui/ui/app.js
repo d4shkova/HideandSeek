@@ -580,26 +580,24 @@ $("clean-go").onclick = once(async () => {
 
 const when = (seconds) => new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
-/** A button that must be clicked twice, for things that cannot be undone. */
-function confirmButton(label, question, action) {
-  const reset = () => {
-    node.classList.remove("sure");
-    node.lastChild.textContent = label;
-  };
-  const node = button(label, null, async () => {
-    if (!node.classList.contains("sure")) {
-      node.classList.add("sure");
-      node.lastChild.textContent = question;
-      return;
-    }
-    reset();
-    await once(action)();
-  }, "btn small danger");
-  node.onblur = reset;
-  // WebKit does not focus a clicked button, so leaving it cancels too.
-  node.onpointerleave = reset;
-  return node;
+/** Ask before something that cannot be undone. Closing the box means no. */
+function confirmed(question, label) {
+  const box = $("confirm");
+  $("confirm-text").textContent = question;
+  $("confirm-yes").textContent = label;
+  box.returnValue = "";
+  box.showModal();
+  return new Promise((resolve) => {
+    box.onclose = () => resolve(box.returnValue === "yes");
+  });
 }
+$("confirm-yes").onclick = () => $("confirm").close("yes");
+$("confirm-no").onclick = () => $("confirm").close();
+
+const dangerButton = (label, question, action) =>
+  button(label, null, once(async () => {
+    if (await confirmed(question, label)) await action();
+  }), "btn small danger");
 
 async function refreshVault() {
   const items = await call("vault_status");
@@ -619,7 +617,8 @@ const FLAGS = {
 const contains = (item) => (item.contents ? item.contents.join(", ") || "Nothing hidden" : "Open it to find out");
 
 function setVault(items) {
-  vaultItems = items;
+  // Nothing hidden means nothing locked, also for files stored by an older version.
+  vaultItems = items.map((i) => (i.contents?.length === 0 ? { ...i, lock: "open" } : i));
   drawVault();
 }
 
@@ -725,7 +724,7 @@ function stored(item) {
         if (name) toast(`Saved ${name}${item.lock === "account" ? ". It opens with your account password, so do not send it to anyone" : ""}`);
       })),
       show || null,
-      confirmButton("Delete", "Click again to delete", async () => {
+      dangerButton("Delete", `Delete ${item.name} from your vault? This cannot be undone.`, async () => {
         const view = await call("vault_remove", { id: item.id });
         if (view) setVault(view);
       }))));
@@ -757,6 +756,7 @@ function setAccount(view) {
   $("gate-form").reset();
   all('.peek[aria-pressed="true"]').forEach((peek) => peek.click()); // hide passwords again
   if (!locked) return;
+  if ($("confirm").open) $("confirm").close();
   $("toast").hidden = true;
   setVault([]); // may show a password
   $("vault-search").value = "";
@@ -802,8 +802,8 @@ const deleteAccount = async () => {
   setAccount(view);
   toast("Account deleted");
 };
-$("gate-delete").append(confirmButton("Delete account and vault", "Click again to delete everything in it", deleteAccount));
-$("delete-account").append(confirmButton("Delete account and vault", "Click again to delete everything in it", deleteAccount));
+$("gate-delete").append(dangerButton("Delete account and vault", "Delete your account and every file in its vault? This cannot be undone.", deleteAccount));
+$("delete-account").append(dangerButton("Delete account and vault", "Delete your account and every file in its vault? This cannot be undone.", deleteAccount));
 
 // Compared by clock time, so time spent asleep counts too.
 let lastActive = Date.now();
@@ -830,7 +830,7 @@ async function showHistory() {
   $("history-table").querySelector("tbody").replaceChildren(...events.reverse().map((e) =>
     el("tr", {}, ...[when(e.time), ACTIONS[e.action], e.file, e.detail].map((textContent) => el("td", { textContent })))));
 }
-$("history-clear").append(confirmButton("Clear history", "Click again to clear", async () => {
+$("history-clear").append(dangerButton("Clear history", "Clear the whole history? This cannot be undone.", async () => {
   if (await call("clear_history")) await showHistory();
 }));
 

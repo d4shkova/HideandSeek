@@ -193,7 +193,10 @@ body.locked > aside, body.locked > .right { display: none; }
 .item .actions { flex-wrap: wrap; margin-top: 9px; }
 .item pre { padding: 7px 12px; }
 .btn.danger { color: var(--bad); }
-.btn.danger.sure { border-color: var(--bad); }
+#confirm { width: min(420px, 90vw); padding: 20px 22px; border: 1px solid var(--edge); border-radius: 10px; background: var(--panel); color: var(--ink); }
+#confirm::backdrop { background: rgba(0, 0, 0, .6); }
+#confirm p { margin-bottom: 18px; overflow-wrap: anywhere; }
+#confirm .danger { border-color: var(--bad); }
 #history-table td { padding-right: 14px; overflow-wrap: anywhere; vertical-align: top; }
 #history-table td:first-child { white-space: nowrap; color: var(--soft); }
 
