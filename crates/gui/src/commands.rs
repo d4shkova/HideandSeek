@@ -18,11 +18,21 @@ use crate::session::{
     Reveal, Session,
 };
 use crate::store::{now, Action, Event, Settings, Store};
-use crate::vault::{self, Vault};
+use crate::vault::{self, Lock};
 
 type Shared<'a> = State<'a, Mutex<Session>>;
 type Stored<'a> = State<'a, Mutex<Store>>;
 type Reply<T> = Result<T, String>;
+
+/// Commands that work before signing in.
+pub const WHILE_LOCKED: &[&str] = &[
+    "account_status",
+    "account_create",
+    "sign_in",
+    "sign_out",
+    "delete_account",
+    "load_settings",
+];
 
 const MEDIA: &[&str] = &["png", "bmp", "jpg", "jpeg", "wav", "mp3"];
 
@@ -222,14 +232,19 @@ pub struct EncodeRequest {
     /// `None` leaves the data unencrypted.
     algorithm: Option<Algorithm>,
     password: String,
+    /// Use the account password instead of `password`.
+    account: bool,
     compress: bool,
 }
 
 /// Hide the message and queued files, keeping the result in memory until saved.
 #[tauri::command(async)]
-pub fn encode(state: Shared, request: EncodeRequest) -> Reply<EncodeView> {
+pub fn encode(state: Shared, store: Stored, request: EncodeRequest) -> Reply<EncodeView> {
     let message = Zeroizing::new(request.message);
-    let password = Zeroizing::new(request.password);
+    let mut password = Zeroizing::new(request.password);
+    if request.account {
+        password = lock(&store).account()?.password.clone();
+    }
     if request.algorithm.is_some() && password.is_empty() {
         return Err(text(HideAndSeekError::PasswordRequired));
     }
@@ -499,15 +514,11 @@ pub fn sanitize(
 }
 
 /// Forget the open file, queued files, encoded result and everything recovered,
-/// lock the vault, and drop the history unless it is being kept.
+/// and drop the history unless it is being kept.
 #[tauri::command(async)]
 pub fn clear_session(state: Shared, store: Stored) {
-    let mut session = lock(&state);
-    session.recovered = BTreeMap::new();
-    *session = Session::default();
-    drop(session);
+    *lock(&state) = Session::default();
     let mut store = lock(&store);
-    store.vault = None;
     if !store.settings.keep_history {
         store.events.clear();
     }
@@ -538,6 +549,77 @@ pub fn clear_history(store: Stored) -> Reply<bool> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AccountView {
+    username: Option<String>,
+    has_vault: bool,
+    signed_in: bool,
+}
+
+fn account_view(store: &Store) -> AccountView {
+    AccountView {
+        username: store.username(),
+        has_vault: vault::exists(&store.vault_dir()),
+        signed_in: store.account.is_some(),
+    }
+}
+
+#[tauri::command(async)]
+pub fn account_status(store: Stored) -> AccountView {
+    account_view(&lock(&store))
+}
+
+#[tauri::command(async)]
+pub fn account_create(
+    state: Shared,
+    store: Stored,
+    username: String,
+    password: String,
+) -> Reply<AccountView> {
+    let mut store = lock(&store);
+    store.create_account(&username, Zeroizing::new(password))?;
+    // A new account must not see work left behind by whoever was here before.
+    let mut session = lock(&state);
+    *session = Session {
+        startup_file: session.startup_file.take(),
+        ..Session::default()
+    };
+    Ok(account_view(&store))
+}
+
+#[tauri::command(async)]
+pub fn sign_in(store: Stored, username: String, password: String) -> Reply<AccountView> {
+    let mut store = lock(&store);
+    store.sign_in(&username, Zeroizing::new(password))?;
+    Ok(account_view(&store))
+}
+
+/// Lock the app. Unfinished work stays in memory for the next sign in.
+#[tauri::command(async)]
+pub fn sign_out(store: Stored) -> AccountView {
+    let mut store = lock(&store);
+    store.account = None;
+    account_view(&store)
+}
+
+#[tauri::command(async)]
+pub fn change_password(store: Stored, current: String, new: String) -> Reply<bool> {
+    let current = Zeroizing::new(current);
+    lock(&store).change_password(&current, Zeroizing::new(new))?;
+    Ok(true)
+}
+
+/// Delete the account and its vault. Works while locked, because a forgotten
+/// password leaves nothing else to do with them.
+#[tauri::command(async)]
+pub fn delete_account(state: Shared, store: Stored) -> Reply<AccountView> {
+    *lock(&state) = Session::default();
+    let mut store = lock(&store);
+    store.delete_account().map_err(text)?;
+    Ok(account_view(&store))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VaultItem {
     id: String,
     name: String,
@@ -545,63 +627,49 @@ pub struct VaultItem {
     size: usize,
     added: u64,
     note: String,
+    lock: Option<Lock>,
+    /// There is a stored password worth showing: not the current account one.
     has_password: bool,
 }
 
-#[derive(Serialize)]
-pub struct VaultView {
-    exists: bool,
-    /// `None` while the vault is locked.
-    items: Option<Vec<VaultItem>>,
-}
-
-fn vault_view(store: &Store) -> Reply<VaultView> {
-    let items = store.vault.as_ref().map(Vault::items).transpose()?;
-    Ok(VaultView {
-        exists: vault::exists(&store.vault_dir()),
-        items: items.map(|items| {
-            items
-                .into_iter()
-                .map(|i| VaultItem {
-                    has_password: !i.password.is_empty(),
-                    id: i.id,
-                    name: i.name,
-                    format: i.format.to_uppercase(),
-                    size: i.size,
-                    added: i.added,
-                    note: i.note,
-                })
-                .collect()
-        }),
-    })
+fn vault_view(store: &Store) -> Reply<Vec<VaultItem>> {
+    let account = store.account()?;
+    let items = account.vault.items()?.into_iter();
+    Ok(items
+        .map(|i| VaultItem {
+            has_password: !i.password.is_empty() && i.password != account.password,
+            id: i.id,
+            name: i.name,
+            format: i.format.to_uppercase(),
+            size: i.size,
+            added: i.added,
+            note: i.note,
+            lock: i.lock,
+        })
+        .collect())
 }
 
 #[tauri::command(async)]
-pub fn vault_status(store: Stored) -> Reply<VaultView> {
+pub fn vault_status(store: Stored) -> Reply<Vec<VaultItem>> {
     vault_view(&lock(&store))
 }
 
-#[tauri::command(async)]
-pub fn vault_create(store: Stored, password: String) -> Reply<VaultView> {
-    let password = Zeroizing::new(password);
-    let mut store = lock(&store);
-    store.vault = Some(Vault::create(&store.vault_dir(), &password)?);
-    vault_view(&store)
-}
-
-#[tauri::command(async)]
-pub fn vault_unlock(store: Stored, password: String) -> Reply<VaultView> {
-    let password = Zeroizing::new(password);
-    let mut store = lock(&store);
-    store.vault = Some(Vault::unlock(&store.vault_dir(), &password)?);
-    vault_view(&store)
-}
-
-#[tauri::command(async)]
-pub fn vault_lock(store: Stored) -> Reply<VaultView> {
-    let mut store = lock(&store);
-    store.vault = None;
-    vault_view(&store)
+/// Find out what opens the data in a file, and whether the account password
+/// opens any of it.
+fn detect_lock(carrier: &Carrier, account_password: &str) -> Reply<(Lock, bool)> {
+    let mut opened = BTreeMap::new();
+    let result = match session::reveal(carrier, Some(account_password), &mut opened) {
+        Ok(result) => result,
+        Err(HideAndSeekError::NoDataFound) => return Ok((Lock::Open, false)),
+        Err(e) => return Err(text(e)),
+    };
+    let useful = result.unlocked_now > 0;
+    let lock = match (result.locked.is_empty(), useful) {
+        (false, _) => Lock::Own,
+        (true, true) => Lock::Account,
+        (true, false) => Lock::Open,
+    };
+    Ok((lock, useful))
 }
 
 /// Store the open file, or the encoded result that has not been saved yet.
@@ -611,9 +679,8 @@ pub fn vault_add(
     store: Stored,
     encoded: bool,
     note: String,
-    password: String,
-) -> Reply<VaultView> {
-    let password = Zeroizing::new(password);
+) -> Reply<Vec<VaultItem>> {
+    let password = lock(&store).account()?.password.clone();
     let (name, format, data) = {
         let session = lock(&state);
         if encoded {
@@ -630,18 +697,8 @@ pub fn vault_add(
             )
         }
     };
-    if !password.is_empty() {
-        let carrier = Carrier::from_bytes(format, data.clone());
-        let opened = match session::reveal(&carrier, Some(&password), &mut BTreeMap::new()) {
-            Ok(result) => result.unlocked_now,
-            Err(HideAndSeekError::NoDataFound) => 0,
-            Err(e) => return Err(text(e)),
-        };
-        if opened == 0 {
-            return Err("That password does not open anything in this file".into());
-        }
-    }
-    let store = lock(&store);
+    let carrier = Carrier::from_bytes(format, data);
+    let (how, useful) = detect_lock(&carrier, &password)?;
     let item = vault::Item {
         id: String::new(),
         name,
@@ -649,16 +706,22 @@ pub fn vault_add(
         size: 0,
         added: now(),
         note: note.trim().into(),
-        password,
+        password: if useful {
+            password
+        } else {
+            Zeroizing::default()
+        },
+        lock: Some(how),
     };
-    store.vault()?.add(item, &data)?;
+    let store = lock(&store);
+    store.account()?.vault.add(item, carrier.bytes())?;
     vault_view(&store)
 }
 
-/// Open a stored file, unlocking what is inside if its password was stored too.
+/// Open a stored file, unlocking what is inside if signing in is enough for it.
 #[tauri::command(async)]
 pub fn vault_open(state: Shared, store: Stored, id: String) -> Reply<CarrierView> {
-    let (item, mut data) = lock(&store).vault()?.get(&id)?;
+    let (item, mut data) = lock(&store).account()?.vault.get(&id)?;
     let format = CarrierFormat::from_extension(&Path::new("file").with_extension(&item.format))
         .ok_or("The vault is damaged")?;
     let carrier = Carrier::from_bytes(format, std::mem::take(&mut *data));
@@ -673,10 +736,10 @@ pub fn vault_open(state: Shared, store: Stored, id: String) -> Reply<CarrierView
     Ok(view)
 }
 
-/// The password stored with a file, for passing on to whoever receives it.
+/// The password stored with a file, for opening copies saved elsewhere.
 #[tauri::command(async)]
 pub fn vault_password(store: Stored, id: String) -> Reply<String> {
-    let items = lock(&store).vault()?.items()?;
+    let items = lock(&store).account()?.vault.items()?;
     let item = items.iter().find(|i| i.id == id);
     Ok(item
         .ok_or("That file is no longer in the vault")?
@@ -692,31 +755,44 @@ pub fn vault_export(
     store: Stored,
     id: String,
 ) -> Reply<Option<String>> {
-    let (item, data) = lock(&store).vault()?.get(&id)?;
+    let (item, data) = lock(&store).account()?.vault.get(&id)?;
     let name = safe_filename(&item.name);
     save_bytes(&app, &window, Path::new(""), &name, &data)
 }
 
 #[tauri::command(async)]
-pub fn vault_remove(store: Stored, id: String) -> Reply<VaultView> {
+pub fn vault_remove(store: Stored, id: String) -> Reply<Vec<VaultItem>> {
     let store = lock(&store);
-    store.vault()?.remove(&id)?;
+    store.account()?.vault.remove(&id)?;
     vault_view(&store)
 }
 
-#[tauri::command(async)]
-pub fn vault_change_password(store: Stored, current: String, new: String) -> Reply<bool> {
-    let (current, new) = (Zeroizing::new(current), Zeroizing::new(new));
-    vault::change_password(&lock(&store).vault_dir(), &current, &new)?;
-    Ok(true)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Delete the vault and everything in it. Works while locked, because a
-/// forgotten master password leaves nothing else to do with it.
-#[tauri::command(async)]
-pub fn vault_destroy(store: Stored) -> Reply<VaultView> {
-    let mut store = lock(&store);
-    store.vault = None;
-    vault::destroy(&store.vault_dir()).map_err(text)?;
-    vault_view(&store)
+    #[test]
+    fn detects_what_opens_a_file() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/v1.png");
+        // Holds one open item and one locked with "pw".
+        let original = Carrier::open(&fixture).unwrap();
+        assert_eq!(detect_lock(&original, "pw").unwrap(), (Lock::Account, true));
+        assert_eq!(detect_lock(&original, "no").unwrap(), (Lock::Own, false));
+
+        let format = original.format();
+        let clean = Carrier::from_bytes(format, original.sanitize(format).unwrap().bytes);
+        assert_eq!(detect_lock(&clean, "pw").unwrap(), (Lock::Open, false));
+
+        let secret = [Secret {
+            data: b"x",
+            filename: None,
+        }];
+        let protection = Protection {
+            encryption: Some((EncryptionAlgorithm::XChaCha20Poly1305, "account")),
+            compress: false,
+        };
+        let mixed = original.hide(&secret, &protection, format).unwrap();
+        let mixed = Carrier::from_bytes(format, mixed);
+        assert_eq!(detect_lock(&mixed, "account").unwrap(), (Lock::Own, true));
+    }
 }

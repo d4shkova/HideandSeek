@@ -19,17 +19,18 @@ const COMMANDS: &[&str] = &[
     "save_settings",
     "list_history",
     "clear_history",
+    "account_status",
+    "account_create",
+    "sign_in",
+    "sign_out",
+    "change_password",
+    "delete_account",
     "vault_status",
-    "vault_create",
-    "vault_unlock",
-    "vault_lock",
     "vault_add",
     "vault_open",
     "vault_password",
     "vault_export",
     "vault_remove",
-    "vault_change_password",
-    "vault_destroy",
 ];
 
 fn main() {

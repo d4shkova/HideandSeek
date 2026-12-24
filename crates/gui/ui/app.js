@@ -141,7 +141,7 @@ async function go(target) {
   if (page === "clean") showClean();
   if (page === "vault") await refreshVault();
   if (page === "history") await showHistory();
-  if (page === "settings") await refreshVault();
+  if (page === "settings") $("change-master").reset();
 }
 all("[data-go]").forEach((b) => (b.onclick = once(() => go(b.dataset.go))));
 
@@ -202,18 +202,23 @@ const openResult = (target) => once(async () => {
   await go(target);
 });
 
-$("clear").onclick = once(async () => {
-  await call("clear_session");
-  for (const id of ["hide-form", "vault-gate", "vault-form", "change-master"]) $(id).reset();
+/** Empty every form and page. */
+function resetWork() {
+  for (const id of ["hide-form", "vault-form", "change-master"]) $(id).reset();
   setSecrets([]);
   setFile(null);
-  await refreshVault();
+}
+
+$("clear").onclick = once(async () => {
+  await call("clear_session");
+  resetWork();
   await go("home");
   toast("Session cleared");
 });
 
 listen("drag", ({ payload }) => document.body.classList.toggle("dragging", payload));
 listen("dropped", once(async ({ payload: [x, y] }) => {
+  if (!account?.signedIn) return;
   const asSecret = Boolean(document.elementFromPoint(x, y)?.closest('[data-drop="secret"]'));
   const result = await call("accept_drop", { asSecret });
   if (result?.carrier) await showFile(result.carrier);
@@ -335,9 +340,27 @@ function passwordHint() {
   return "Write it down somewhere safe. It cannot be recovered.";
 }
 
+const chosen = (id) => $(id).querySelector('[aria-pressed="true"]').dataset.value;
+const toVault = () => chosen("destination") === "vault";
+const withAccount = () => toVault() && chosen("lock-with") === "account";
+for (const id of ["destination", "lock-with"]) {
+  segmented(id, () => {
+    dropEncoded();
+    updateHide();
+  });
+}
+
 function updateHide() {
   const encrypt = $("algorithm").value !== "";
-  $("password-fields").hidden = !encrypt;
+  $("password-fields").hidden = !encrypt || withAccount();
+  $("hide-note-row").hidden = !toVault();
+  $("vault-lock").hidden = !encrypt || !toVault();
+  $("lock-text").hidden = !encrypt && !toVault();
+  $("lock-text").textContent = !encrypt ? "The vault itself is still encrypted, but a copy you save out of it could be read by anyone."
+    : !toVault() ? "Choose a password for this file. Whoever you send it to will need it."
+    : withAccount() ? "Opens from your vault without typing anything."
+    : "The vault will mark this file as needing a second password. The password itself is not stored.";
+  $("hide-go").textContent = toVault() ? "Hide & Store in Vault" : "Encode & Hide";
   $("password-hint").textContent = passwordHint();
   $("engine").replaceChildren(
     el("i", { className: encrypt ? "dot" : "dot off" }),
@@ -373,21 +396,26 @@ $("hide-form").onsubmit = once(async () => {
   const algorithm = $("algorithm").value || null;
   const problem = !file ? "Choose a cover file first"
     : !$("message").value && !secrets.length ? "Type a message or add a file to hide"
-    : algorithm && !$("password").value ? "Enter a password, or set encryption to None"
-    : algorithm && $("password").value !== $("password2").value ? "The passwords do not match"
+    : encoded && toVault() ? "This is already in your vault. Change something to store another"
+    : algorithm && !withAccount() && !$("password").value ? "Enter a password, or set encryption to None"
+    : algorithm && !withAccount() && $("password").value !== $("password2").value ? "The passwords do not match"
     : "";
   if (problem) return toast(problem, { error: true });
   dropEncoded();
   const request = {
     message: $("message").value,
     algorithm,
-    password: algorithm ? $("password").value : "",
+    password: algorithm && !withAccount() ? $("password").value : "",
+    account: Boolean(algorithm) && withAccount(),
     compress: $("compress").checked,
   };
   $("hide-form").inert = true; // the result must match what is on screen
   const view = await call("encode", { request });
+  const stored = view && toVault() ? await call("vault_add", { encoded: true, note: $("hide-note").value }) : null;
   $("hide-form").inert = false;
-  if (view) showEncoded(view);
+  if (!view || (toVault() && !stored)) return;
+  showEncoded(view);
+  if (stored) toast(`Stored ${view.name} in your vault`);
 });
 
 function showEncoded(view) {
@@ -421,11 +449,14 @@ function showEncoded(view) {
   ];
   $("metrics").replaceChildren(...facts.map(([k, v]) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v }))));
   $("export-name").textContent = view.name;
-  showSaved(false);
+  $("export-title").textContent = toVault() ? "In Your Vault" : "Export";
+  $("open-vault").hidden = !toVault();
+  $("save-encoded").hidden = $("analyze-result").hidden = toVault();
+  showSaved(toVault());
 }
 
 function showSaved(saved) {
-  $("export-state").textContent = `${saved ? "Saved" : "Not saved yet"}, SHA-256 ${encoded.sha256.slice(0, 8)}…${encoded.sha256.slice(-8)}`;
+  $("export-state").textContent = `${toVault() ? "Stored in vault" : saved ? "Saved" : "Not saved yet"}, SHA-256 ${encoded.sha256.slice(0, 8)}…${encoded.sha256.slice(-8)}`;
   $("analyze-result").disabled = !saved;
   $("analyze-result").title = saved ? "" : "Save the file first";
 }
@@ -545,8 +576,6 @@ $("clean-go").onclick = once(async () => {
 
 // ── Vault ──────────────────────────────────────────────────────────────────
 
-let vault = { exists: false, items: null }; // items is null while locked
-
 const when = (seconds) => new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 /** A button that must be clicked twice, for things that cannot be undone. */
@@ -571,28 +600,16 @@ function confirmButton(label, question, action) {
 }
 
 async function refreshVault() {
-  const view = await call("vault_status");
-  if (view) setVault(view);
+  const items = await call("vault_status");
+  if (items) setVault(items);
 }
 
-function setVault(view) {
-  vault = view;
-  const open = vault.items !== null;
-  $("vault-gate").hidden = open;
-  $("vault-open").hidden = !open;
-  $("gate-repeat").hidden = vault.exists;
-  $("gate-title").textContent = vault.exists ? "Unlock Your Vault" : "Create Your Vault";
-  $("gate-go").textContent = vault.exists ? "Unlock" : "Create Vault";
-  $("gate-text").textContent = vault.exists
-    ? "Forgot it? The vault can only be deleted, in Settings."
-    : "Choose a long master password you will remember. It cannot be recovered, and nothing in the vault can be opened without it.";
-  $("no-vault").hidden = vault.exists;
-  $("change-fields").hidden = $("delete-vault").hidden = !vault.exists;
-  if (!open) $("vault-form").reset();
-  const items = vault.items ?? [];
-  $("vault-count").textContent = plural(items.length, "Stored File");
-  $("vault-items").replaceChildren(...(items.length ? items.map(stored).reverse() : [blank("Nothing stored yet. Add a file here, or use Keep in vault after hiding data.")]));
+function setVault(items) {
+  $("vault-count").textContent = plural(items.length, "File");
+  $("vault-items").replaceChildren(...(items.length ? items.map(stored).reverse() : [blank("Nothing here yet. Add a file you already have, or use Hide Data to make one.")]));
 }
+
+const FLAGS = { own: ["vault", "Needs its own password"], account: ["check", "Opens with your account"], open: ["eye", "Not locked"] };
 
 function stored(item) {
   const secret = el("div", { hidden: true });
@@ -610,6 +627,7 @@ function stored(item) {
   return el("div", { className: "item" }, el("div", { className: "grow" },
     el("strong", { textContent: item.name }),
     el("small", { textContent: `${item.format}, ${size(item.size)}, added ${when(item.added)}` }),
+    item.lock ? el("span", { className: `flag ${item.lock}` }, icon(FLAGS[item.lock][0]), FLAGS[item.lock][1]) : null,
     item.note ? el("p", { textContent: item.note }) : null,
     secret,
     el("div", { className: "actions" },
@@ -618,10 +636,11 @@ function stored(item) {
         if (!view) return;
         setFile(view);
         await go("seek");
+        if (item.lock === "own") toast("This file needs its own password");
       })),
       button("Save a copy", "down", once(async () => {
         const name = await call("vault_export", { id: item.id });
-        if (name) toast(`Saved ${name}`);
+        if (name) toast(`Saved ${name}${item.lock === "account" ? ". It opens with your account password, so do not send it to anyone" : ""}`);
       })),
       show || null,
       confirmButton("Delete", "Click again to delete", async () => {
@@ -630,43 +649,77 @@ function stored(item) {
       }))));
 }
 
-$("vault-gate").onsubmit = once(async () => {
-  const password = $("master").value;
-  if (!password) return toast("Enter a master password", { error: true });
-  if (!vault.exists && password !== $("master2").value) return toast("The passwords do not match", { error: true });
-  const view = await call(vault.exists ? "vault_unlock" : "vault_create", { password });
-  if (!view) return;
-  $("toast").hidden = true;
-  $("vault-gate").reset();
-  setVault(view);
-});
-
 $("vault-form").onsubmit = once(async () => {
   if (!file) return toast("Choose a file to add first", { error: true });
-  const view = await call("vault_add", { encoded: false, note: $("vault-note").value, password: $("vault-item-password").value });
+  const view = await call("vault_add", { encoded: false, note: $("vault-note").value });
   if (!view) return;
   $("vault-form").reset();
   setVault(view);
   toast(`Added ${file.name}. The original file is still where it was`);
 });
 
-$("keep-encoded").onclick = once(async () => {
-  await refreshVault();
-  if (vault.items === null) {
-    return toast(vault.exists ? "Unlock your vault first, then come back here" : "Create a vault first, then come back here", { action: "Go to vault", onAction: () => go("vault") });
-  }
-  const password = $("algorithm").value ? $("password").value : "";
-  const view = await call("vault_add", { encoded: true, note: "", password });
+// ── Account ────────────────────────────────────────────────────────────────
+
+let account = null; // { username, hasVault, signedIn }
+let started = false;
+
+/** Show the app when signed in, and only the sign-in form otherwise. */
+function setAccount(view) {
+  account = view;
+  const locked = !account.signedIn;
+  const known = account.hasVault && account.username !== null;
+  document.body.classList.toggle("locked", locked);
+  $("gate").hidden = !locked;
+  $("lock").title = account.username ? `Signed in as ${account.username}` : "";
+  $("gate-form").reset();
+  all('.peek[aria-pressed="true"]').forEach((peek) => peek.click()); // hide passwords again
+  if (!locked) return;
+  $("toast").hidden = true;
+  $("vault-items").replaceChildren(); // may show a password
+  $("change-master").reset();
+  $("username").value = account.username ?? "";
+  $("gate-title").textContent = known ? "Sign In" : "Create Your Account";
+  $("gate-text").textContent = known ? (started ? "The app is locked. Your work is where you left it." : "Welcome back.")
+    : account.hasVault ? "You already have a vault. Choose a username and enter the vault's master password, which becomes your account password."
+    : "The account exists only on this computer. Its password also locks your vault. It cannot be recovered, so choose one you will remember, with at least 8 characters.";
+  $("gate-go").textContent = known ? "Sign In" : "Create Account";
+  $("gate-repeat").hidden = account.hasVault;
+  $("gate-forgot").hidden = !account.hasVault;
+  $(known ? "master" : "username").focus();
+}
+
+$("gate-form").onsubmit = once(async () => {
+  const [username, password] = [$("username").value, $("master").value];
+  const known = account.hasVault && account.username !== null;
+  if (!username.trim() || !password) return toast("Enter a username and password", { error: true });
+  if (!account.hasVault && password !== $("master2").value) return toast("The passwords do not match", { error: true });
+  const view = await call(known ? "sign_in" : "account_create", { username, password });
   if (!view) return;
-  setVault(view);
-  toast(`Added ${encoded.name} to the vault`);
+  $("toast").hidden = true;
+  setAccount(view);
+  if (!known) resetWork();
+  await go(known ? page : "home");
+  if (started) return;
+  started = true;
+  const opened = await call("startup"); // a file the app was opened with
+  if (opened) await showFile(opened);
 });
 
-const lockVault = async () => {
-  const view = await call("vault_lock");
-  if (view) setVault(view);
+const lockApp = async () => {
+  const view = await call("sign_out");
+  if (view) setAccount(view);
 };
-$("vault-lock").onclick = once(lockVault);
+$("lock").onclick = once(lockApp);
+
+const deleteAccount = async () => {
+  const view = await call("delete_account");
+  if (!view) return;
+  resetWork();
+  setAccount(view);
+  toast("Account deleted");
+};
+$("gate-delete").append(confirmButton("Delete account and vault", "Click again to delete everything in it", deleteAccount));
+$("delete-account").append(confirmButton("Delete account and vault", "Click again to delete everything in it", deleteAccount));
 
 // Compared by clock time, so time spent asleep counts too.
 let lastActive = Date.now();
@@ -675,7 +728,7 @@ for (const type of ["pointermove", "pointerdown", "keydown", "wheel"]) {
 }
 setInterval(() => {
   const limit = settings?.lockMinutes * 60_000;
-  if (limit && vault.items !== null && Date.now() - lastActive >= limit) lockVault();
+  if (limit && account?.signedIn && !busy && Date.now() - lastActive >= limit) lockApp();
 }, 5000);
 
 // ── History ────────────────────────────────────────────────────────────────
@@ -734,17 +787,10 @@ $("change-master").onsubmit = once(async () => {
   const [current, next] = [$("master-current").value, $("master-new").value];
   if (!current || !next) return toast("Fill in the current and new passwords", { error: true });
   if (next !== $("master-new2").value) return toast("The new passwords do not match", { error: true });
-  if (!(await call("vault_change_password", { current, new: next }))) return;
+  if (!(await call("change_password", { current, new: next }))) return;
   $("change-master").reset();
-  toast("Master password changed");
+  toast("Account password changed");
 });
-
-$("delete-vault-go").append(confirmButton("Delete vault", "Click again to delete everything in it", async () => {
-  const view = await call("vault_destroy");
-  if (!view) return;
-  setVault(view);
-  toast("Vault deleted");
-}));
 
 // ── Start ──────────────────────────────────────────────────────────────────
 
@@ -757,7 +803,6 @@ document.addEventListener("contextmenu", (e) => {
   const saved = await call("load_settings");
   if (saved) applySettings(saved);
   else updateHide();
-  await go("home");
-  const view = await call("startup");
-  if (view) await showFile(view);
+  const status = await call("account_status");
+  if (status) setAccount(status);
 })();

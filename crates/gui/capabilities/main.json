@@ -24,16 +24,17 @@
     "allow-save-settings",
     "allow-list-history",
     "allow-clear-history",
+    "allow-account-status",
+    "allow-account-create",
+    "allow-sign-in",
+    "allow-sign-out",
+    "allow-change-password",
+    "allow-delete-account",
     "allow-vault-status",
-    "allow-vault-create",
-    "allow-vault-unlock",
-    "allow-vault-lock",
     "allow-vault-add",
     "allow-vault-open",
     "allow-vault-password",
     "allow-vault-export",
-    "allow-vault-remove",
-    "allow-vault-change-password",
-    "allow-vault-destroy"
+    "allow-vault-remove"
   ]
 }

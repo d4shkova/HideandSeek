@@ -31,6 +31,19 @@
   <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
 </svg>
 
+<div id="gate" hidden>
+  <form class="panel" id="gate-form" autocomplete="off">
+    <div class="brand"><svg aria-hidden="true"><use href="#i-eye"/></svg><div><strong>HideandSeek</strong><small>Steganography tool</small></div></div>
+    <h1 id="gate-title"></h1>
+    <p class="note" id="gate-text"></p>
+    <label class="row"><span>Username</span><span class="input"><input type="text" id="username" maxlength="64" autocomplete="off" spellcheck="false"></span></label>
+    <label class="row"><span>Password</span><span class="input"><input type="password" id="master" autocomplete="off" spellcheck="false"><button type="button" class="peek" aria-label="Show password" aria-pressed="false"><svg aria-hidden="true"><use href="#i-eye"/></svg></button></span></label>
+    <div id="gate-repeat"><label class="row"><span>Repeat password</span><span class="input"><input type="password" id="master2" autocomplete="new-password" spellcheck="false"></span></label></div>
+    <button class="cta" type="submit"><svg aria-hidden="true"><use href="#i-vault"/></svg><span id="gate-go"></span></button>
+    <div id="gate-forgot"><p class="note">Forgot your password? It cannot be recovered. You can only delete the account, along with everything in its vault, and start again.</p><div id="gate-delete"></div></div>
+  </form>
+</div>
+
 <aside>
   <div class="brand"><svg aria-hidden="true"><use href="#i-eye"/></svg><div><strong>HideandSeek</strong><small>Steganography tool</small></div></div>
   <nav aria-label="Sections">
@@ -54,7 +67,7 @@
     <div class="tools">
       <span id="busy" role="status" hidden><i class="spinner"></i>Working…</span>
       <span class="badge" title="This app never connects to a network"><i class="dot"></i>Offline</span>
-      <button class="btn small" id="clear" title="Forget the open file, passwords, messages and anything recovered"><svg aria-hidden="true"><use href="#i-exit"/></svg>Clear session</button>
+      <button class="btn small" id="lock"><svg aria-hidden="true"><use href="#i-vault"/></svg>Lock</button><button class="btn small" id="clear" title="Forget the open file, passwords, messages and anything recovered. You stay signed in"><svg aria-hidden="true"><use href="#i-exit"/></svg>Clear session</button>
     </div>
   </header>
 
@@ -88,6 +101,13 @@
             <textarea id="message" placeholder="Type a message to hide" aria-label="Message to hide" spellcheck="false"></textarea>
             <div id="files"></div>
             <button type="button" class="add" id="add-files"><svg aria-hidden="true"><use href="#i-plus"/></svg><span id="add-label">Add a file</span></button>
+          </div>
+          <div class="panel">
+            <h2>3. Where It Goes</h2>
+            <div class="segmented full" id="destination" role="group" aria-label="Where the result goes"><button type="button" data-value="vault" aria-pressed="true">Store in Vault</button><button type="button" data-value="export" aria-pressed="false">Export a File</button></div>
+            <div class="row" id="vault-lock"><span>Locked with</span><div class="segmented full grow" id="lock-with" role="group" aria-label="Password to use"><button type="button" data-value="account" aria-pressed="true">Account password</button><button type="button" data-value="own" aria-pressed="false">Its own password</button></div></div>
+            <p class="note" id="lock-text"></p>
+            <label class="row" id="hide-note-row"><span>Note</span><span class="input"><input type="text" id="hide-note" maxlength="500" placeholder="Optional, to tell files apart" spellcheck="false"></span></label>
             <div id="password-fields">
               <label class="row"><span>Password</span><span class="input"><input type="password" id="password" autocomplete="new-password" spellcheck="false"><button type="button" class="peek" aria-label="Show password" aria-pressed="false"><svg aria-hidden="true"><use href="#i-eye"/></svg></button></span></label>
               <label class="row"><span>Repeat password</span><span class="input"><input type="password" id="password2" autocomplete="new-password" spellcheck="false"></span></label>
@@ -95,12 +115,12 @@
             </div>
           </div>
           <div class="panel">
-            <h2>3. Encoding Options</h2>
+            <h2>4. Encoding Options</h2>
             <label class="row"><span>Encryption</span><select id="algorithm"><option value="xchacha20">XChaCha20-Poly1305 (recommended)</option><option value="aes256">AES-256-GCM</option><option value="chacha20">ChaCha20-Poly1305</option><option value="">None: anyone can read it</option></select></label>
             <label class="row"><span>Compress first</span><input type="checkbox" class="switch" id="compress" checked></label>
             <div class="row"><span>Space needed</span><div class="meter" id="meter"><i></i></div><small id="meter-text"></small></div>
           </div>
-          <button class="cta" type="submit"><svg aria-hidden="true"><use href="#i-vault"/></svg>Encode &amp; Hide</button>
+          <button class="cta" type="submit"><svg aria-hidden="true"><use href="#i-vault"/></svg><span id="hide-go"></span></button>
         </form>
         <div class="col">
           <div class="panel grow">
@@ -115,9 +135,9 @@
             </div>
           </div>
           <div class="panel" id="export" hidden>
-            <h2>Export</h2>
+            <h2 id="export-title"></h2>
             <div class="ready"><svg aria-hidden="true"><use href="#i-check"/></svg><div class="grow"><strong id="export-name"></strong><small id="export-state"></small></div></div>
-            <div class="buttons"><button class="btn solid" id="save-encoded"><svg aria-hidden="true"><use href="#i-down"/></svg>Save file</button><button class="btn" id="keep-encoded"><svg aria-hidden="true"><use href="#i-vault"/></svg>Keep in vault</button><button class="btn" id="copy-hash"><svg aria-hidden="true"><use href="#i-copy"/></svg>Copy hash</button><button class="btn" id="analyze-result"><svg aria-hidden="true"><use href="#i-chart"/></svg>Analyze it</button></div>
+            <div class="buttons"><button class="btn solid" id="open-vault" data-go="vault"><svg aria-hidden="true"><use href="#i-vault"/></svg>Open vault</button><button class="btn solid" id="save-encoded"><svg aria-hidden="true"><use href="#i-down"/></svg>Save file</button><button class="btn" id="copy-hash"><svg aria-hidden="true"><use href="#i-copy"/></svg>Copy hash</button><button class="btn" id="analyze-result"><svg aria-hidden="true"><use href="#i-chart"/></svg>Analyze it</button></div>
           </div>
         </div>
       </div>
@@ -174,26 +194,16 @@
       </div>
     </section>
     <section data-page="vault" data-title="Stego Vault" hidden>
-      <h1>Stego Vault</h1><p class="sub">Keep finished files on this computer, encrypted behind one master password.</p>
-      <form class="panel gate" id="vault-gate" autocomplete="off" hidden>
-        <h2 id="gate-title"></h2>
-        <p class="note" id="gate-text"></p>
-        <label class="row"><span>Master password</span><span class="input"><input type="password" id="master" autocomplete="off" spellcheck="false"><button type="button" class="peek" aria-label="Show password" aria-pressed="false"><svg aria-hidden="true"><use href="#i-eye"/></svg></button></span></label>
-        <div id="gate-repeat"><label class="row"><span>Repeat password</span><span class="input"><input type="password" id="master2" autocomplete="new-password" spellcheck="false"></span></label></div>
-        <button class="cta" type="submit"><svg aria-hidden="true"><use href="#i-vault"/></svg><span id="gate-go"></span></button>
-      </form>
-      <div class="cols" id="vault-open" hidden>
+      <h1>Stego Vault</h1><p class="sub">Your files, kept encrypted on this computer. Only your account can open them.</p>
+      <div class="cols">
+        <div class="col"><div class="panel grow"><h2 id="vault-count"></h2><div id="vault-items" class="list"></div></div></div>
         <form class="col" id="vault-form" autocomplete="off">
-          <div class="panel" data-drop="cover"><h2>File to Add</h2><div data-slot="vault"></div></div>
-          <div class="panel">
-            <h2>Details</h2>
+          <div class="panel" data-drop="cover"><h2>Add a File You Already Have</h2><div data-slot="vault"></div>
             <label class="row"><span>Note</span><span class="input"><input type="text" id="vault-note" maxlength="500" placeholder="Optional" spellcheck="false"></span></label>
-            <label class="row"><span>Its password</span><span class="input"><input type="password" id="vault-item-password" autocomplete="off" spellcheck="false"><button type="button" class="peek" aria-label="Show password" aria-pressed="false"><svg aria-hidden="true"><use href="#i-eye"/></svg></button></span></label>
-            <p class="note">Optional. With its password stored, the file opens straight away from the vault.</p>
+            <button class="cta" type="submit"><svg aria-hidden="true"><use href="#i-plus"/></svg>Add to Vault</button>
           </div>
-          <button class="cta" type="submit"><svg aria-hidden="true"><use href="#i-plus"/></svg>Add to Vault</button>
+          <div class="panel"><h2>Hide Something New</h2><p class="note">Hide Data can put its result straight in here.</p><div class="buttons"><button type="button" class="btn" data-go="hide"><svg aria-hidden="true"><use href="#i-hide"/></svg>Go to Hide Data</button></div></div>
         </form>
-        <div class="col"><div class="panel grow"><div class="title"><h2 id="vault-count"></h2><button class="btn small" id="vault-lock"><svg aria-hidden="true"><use href="#i-vault"/></svg>Lock vault</button></div><div id="vault-items" class="list"></div></div></div>
       </div>
     </section>
 
@@ -217,15 +227,15 @@
             <label class="row"><span>Compress first</span><input type="checkbox" class="switch" id="set-compress"></label>
             <p class="note">What Hide Data starts with. You can still change it each time.</p>
             <h2>Privacy</h2>
-            <label class="row"><span>Lock vault after</span><select id="set-lock"><option value="1">1 minute without activity</option><option value="5">5 minutes without activity</option><option value="10">10 minutes without activity</option><option value="30">30 minutes without activity</option><option value="0">Never</option></select></label>
+            <label class="row"><span>Lock app after</span><select id="set-lock"><option value="1">1 minute without activity</option><option value="5">5 minutes without activity</option><option value="10">10 minutes without activity</option><option value="30">30 minutes without activity</option><option value="0">Never</option></select></label>
             <label class="row"><span>Keep history</span><input type="checkbox" class="switch" id="set-history"></label>
             <p class="note">Off: history is forgotten when you close the app. On: it is saved on this computer, unencrypted, including file names.</p>
           </form>
         </div>
         <div class="col">
           <form class="panel" id="change-master" autocomplete="off">
-            <h2>Vault Master Password</h2>
-            <p class="note" id="no-vault">You have not created a vault yet.</p>
+            <h2>Account Password</h2>
+            <p class="note">Also what opens your vault. Files already in the vault keep opening after you change it.</p>
             <div id="change-fields">
               <label class="row"><span>Current</span><span class="input"><input type="password" id="master-current" autocomplete="off" spellcheck="false"><button type="button" class="peek" aria-label="Show password" aria-pressed="false"><svg aria-hidden="true"><use href="#i-eye"/></svg></button></span></label>
               <label class="row"><span>New</span><span class="input"><input type="password" id="master-new" autocomplete="new-password" spellcheck="false"></span></label>
@@ -233,7 +243,7 @@
               <div class="buttons"><button class="btn" type="submit">Change password</button></div>
             </div>
           </form>
-          <div class="panel" id="delete-vault"><h2>Delete Vault</h2><p class="note">Deletes every file stored in it. This works without the master password and cannot be undone.</p><div class="buttons" id="delete-vault-go"></div></div>
+          <div class="panel"><h2>Delete Account</h2><p class="note">Deletes the account, every file in its vault, and the history. This cannot be undone.</p><div class="buttons" id="delete-account"></div></div>
         </div>
       </div>
     </section>

@@ -1,6 +1,6 @@
-//! The Stego Vault: files kept encrypted on disk behind a master password.
+//! The Stego Vault: files kept encrypted on disk behind the account password.
 //!
-//! A random data key encrypts everything. The master password only wraps that
+//! A random data key encrypts everything. The account password only wraps that
 //! key, so changing it does not mean encrypting every file again.
 //!
 //! `index` is magic, salt, nonce + wrapped data key, nonce + encrypted list.
@@ -16,6 +16,8 @@ use hideandseek_core::{EncryptionAlgorithm, HideAndSeekError, Zeroizing};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
+use crate::store::{private_dir, remove_if_present};
+
 const MAGIC: &[u8; 8] = b"HSVAULT1";
 const SALT: usize = 16;
 const NONCE: usize = 24;
@@ -24,10 +26,23 @@ const TAG: usize = 16;
 const LIST: usize = MAGIC.len() + SALT + NONCE + 32 + TAG;
 const ALGORITHM: EncryptionAlgorithm = EncryptionAlgorithm::XChaCha20Poly1305;
 const KDF_VERSION: u8 = 2;
+pub const WRONG: &str = "Wrong username or password";
 pub const MIN_PASSWORD: usize = 8;
 
 type Key = Zeroizing<[u8; 32]>;
 type Reply<T> = Result<T, String>;
+
+/// What it takes to open the data hidden inside a stored file.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lock {
+    /// Nothing inside is encrypted.
+    Open,
+    /// Hidden with the account password, so signing in is enough.
+    Account,
+    /// Has a password of its own, which is not stored and must be typed.
+    Own,
+}
 
 /// One stored file. The list of these is itself encrypted.
 #[derive(Clone, Serialize, Deserialize)]
@@ -40,8 +55,12 @@ pub struct Item {
     /// Seconds since 1970.
     pub added: u64,
     pub note: String,
-    /// Opens what is hidden in the file; empty if not stored.
+    /// The account password as it was when this file was stored, so the file
+    /// still opens after it changes. Empty for files that need their own.
     pub password: Zeroizing<String>,
+    /// `None` for files stored before this was recorded.
+    #[serde(default)]
+    pub lock: Option<Lock>,
 }
 
 /// An unlocked vault. The list is read from disk each time, so two windows of
@@ -91,7 +110,7 @@ fn check_strength(password: &str) -> Reply<()> {
     Ok(())
 }
 
-/// Everything before the list: the data key, wrapped by the master password.
+/// Everything before the list: the data key, wrapped by the account password.
 fn wrap(key: &Key, password: &str) -> Reply<Vec<u8>> {
     let salt = kdf::generate_salt();
     let master = kdf::derive_key(password.as_bytes(), &salt, KDF_VERSION).map_err(text)?;
@@ -112,8 +131,7 @@ fn read_index(dir: &Path) -> Reply<Vec<u8>> {
 fn unwrap(index: &[u8], password: &str) -> Reply<Key> {
     let salt = &index[MAGIC.len()..][..SALT];
     let master = kdf::derive_key(password.as_bytes(), salt, KDF_VERSION).map_err(text)?;
-    let plain = unseal(&master, &index[MAGIC.len() + SALT..LIST], MAGIC)
-        .map_err(|_| "Wrong master password")?;
+    let plain = unseal(&master, &index[MAGIC.len() + SALT..LIST], MAGIC).map_err(|_| WRONG)?;
     let mut key = Zeroizing::new([0; 32]);
     key.copy_from_slice(&plain);
     Ok(key)
@@ -125,7 +143,7 @@ impl Vault {
         if exists(dir) {
             return Err("There is already a vault".into());
         }
-        crate::store::private_dir(dir).map_err(text)?;
+        private_dir(dir).map_err(text)?;
         let vault = Self {
             dir: dir.into(),
             key: random_key(),
@@ -217,13 +235,6 @@ pub fn change_password(dir: &Path, current: &str, new: &str) -> Reply<()> {
     vault.write(head, &vault.items()?)
 }
 
-fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
-}
-
 /// Delete the vault. Only files the vault made are touched. The index goes
 /// first: without the wrapped key in it, nothing else can be decrypted.
 pub fn destroy(dir: &Path) -> io::Result<()> {
@@ -254,6 +265,7 @@ mod tests {
             added: 1,
             note: "a note".into(),
             password: Zeroizing::new("hunter2".into()),
+            lock: Some(Lock::Account),
         }
     }
 
@@ -310,6 +322,13 @@ mod tests {
             fs::write(index_path(tmp.path()), damaged).unwrap();
             assert!(Vault::unlock(tmp.path(), "a password").is_err());
         }
+    }
+
+    #[test]
+    fn reads_items_stored_before_locks_were_recorded() {
+        let old =
+            r#"{"id":"1","name":"a","format":"png","size":1,"added":1,"note":"","password":"p"}"#;
+        assert_eq!(serde_json::from_str::<Item>(old).unwrap().lock, None);
     }
 
     #[test]

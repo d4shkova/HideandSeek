@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 use session::Session;
 use store::Store;
+use tauri::ipc::Invoke;
 use tauri::{DragDropEvent, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 fn main() {
@@ -23,10 +24,8 @@ fn main() {
         ..Session::default()
     };
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .manage(Mutex::new(session))
-        .invoke_handler(tauri::generate_handler![
+    let handler: Box<dyn Fn(Invoke<tauri::Wry>) -> bool + Send + Sync> =
+        Box::new(tauri::generate_handler![
             commands::startup,
             commands::choose_carrier,
             commands::accept_drop,
@@ -45,18 +44,36 @@ fn main() {
             commands::save_settings,
             commands::list_history,
             commands::clear_history,
+            commands::account_status,
+            commands::account_create,
+            commands::sign_in,
+            commands::sign_out,
+            commands::change_password,
+            commands::delete_account,
             commands::vault_status,
-            commands::vault_create,
-            commands::vault_unlock,
-            commands::vault_lock,
             commands::vault_add,
             commands::vault_open,
             commands::vault_password,
             commands::vault_export,
             commands::vault_remove,
-            commands::vault_change_password,
-            commands::vault_destroy,
-        ])
+        ]);
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Mutex::new(session))
+        .invoke_handler(move |invoke| {
+            // Nothing but signing in works while the app is locked.
+            let locked = {
+                let store = invoke.message.webview_ref().state::<Mutex<Store>>();
+                let locked = session::lock(&store).account.is_none();
+                locked
+            };
+            if locked && !commands::WHILE_LOCKED.contains(&invoke.message.command()) {
+                invoke.resolver.reject("Sign in first");
+                return true;
+            }
+            handler(invoke)
+        })
         .on_window_event(|window, event| {
             let WindowEvent::DragDrop(event) = event else {
                 return;
