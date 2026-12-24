@@ -110,7 +110,7 @@ Open or drop in an image or audio file, then pick a screen:
 - **Seek / Extract**: list what is inside a file, unlock it, then copy or save it.
 - **Steganalysis**: look for data hidden by any tool.
 - **Clean File**: save a copy with hidden data destroyed.
-- **Stego Vault**: your files, kept encrypted on this computer. **Hide Data** can store its result here directly, locked with your account password (opens without typing anything) or with a password of its own (the vault marks the file and asks each time, since that password is not stored).
+- **Stego Vault**: your files, kept encrypted on this computer. **Hide Data** can store its result here directly, locked with your account password (opens without typing anything) or with a password of its own (the vault marks the file and asks each time, since that password is not stored). Files are listed with what they contain, and can be sorted and searched.
 - **History**: what you did to which file. Forgotten when the app closes unless you choose to keep it. Files opened from the vault are left out.
 - **Settings**: default encryption and compression, when the app locks itself, whether to keep history, and changing your password or deleting the account.
 

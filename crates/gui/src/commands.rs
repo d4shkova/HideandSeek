@@ -628,6 +628,7 @@ pub struct VaultItem {
     added: u64,
     note: String,
     lock: Option<Lock>,
+    contents: Option<Vec<String>>,
     /// There is a stored password worth showing: not the current account one.
     has_password: bool,
 }
@@ -645,6 +646,7 @@ fn vault_view(store: &Store) -> Reply<Vec<VaultItem>> {
             added: i.added,
             note: i.note,
             lock: i.lock,
+            contents: i.contents,
         })
         .collect())
 }
@@ -654,13 +656,26 @@ pub fn vault_status(store: Stored) -> Reply<Vec<VaultItem>> {
     vault_view(&lock(&store))
 }
 
-/// Find out what opens the data in a file, and whether the account password
-/// opens any of it.
-fn detect_lock(carrier: &Carrier, account_password: &str) -> Reply<(Lock, bool)> {
+/// What was learned about a file on its way into the vault.
+struct Inspection {
+    lock: Lock,
+    /// The account password opens at least some of it.
+    useful: bool,
+    contents: Vec<String>,
+}
+
+/// Find out what is in a file and what opens it.
+fn inspect(carrier: &Carrier, account_password: &str) -> Reply<Inspection> {
     let mut opened = BTreeMap::new();
     let result = match session::reveal(carrier, Some(account_password), &mut opened) {
         Ok(result) => result,
-        Err(HideAndSeekError::NoDataFound) => return Ok((Lock::Open, false)),
+        Err(HideAndSeekError::NoDataFound) => {
+            return Ok(Inspection {
+                lock: Lock::Open,
+                useful: false,
+                contents: Vec::new(),
+            })
+        }
         Err(e) => return Err(text(e)),
     };
     let useful = result.unlocked_now > 0;
@@ -669,7 +684,11 @@ fn detect_lock(carrier: &Carrier, account_password: &str) -> Reply<(Lock, bool)>
         (true, true) => Lock::Account,
         (true, false) => Lock::Open,
     };
-    Ok((lock, useful))
+    Ok(Inspection {
+        lock,
+        useful,
+        contents: session::contents(carrier, &opened).map_err(text)?,
+    })
 }
 
 /// Store the open file, or the encoded result that has not been saved yet.
@@ -698,7 +717,7 @@ pub fn vault_add(
         }
     };
     let carrier = Carrier::from_bytes(format, data);
-    let (how, useful) = detect_lock(&carrier, &password)?;
+    let found = inspect(&carrier, &password)?;
     let item = vault::Item {
         id: String::new(),
         name,
@@ -706,12 +725,13 @@ pub fn vault_add(
         size: 0,
         added: now(),
         note: note.trim().into(),
-        password: if useful {
+        password: if found.useful {
             password
         } else {
             Zeroizing::default()
         },
-        lock: Some(how),
+        lock: Some(found.lock),
+        contents: Some(found.contents),
     };
     let store = lock(&store);
     store.account()?.vault.add(item, carrier.bytes())?;
@@ -729,6 +749,15 @@ pub fn vault_open(state: Shared, store: Stored, id: String) -> Reply<CarrierView
     let mut recovered = BTreeMap::new();
     if !item.password.is_empty() {
         session::reveal(&open.carrier, Some(&item.password), &mut recovered).map_err(text)?;
+    }
+    if item.contents.is_none() {
+        // Stored by an older version; note it for the list. Opening matters more.
+        if let (Ok(account), Ok(contents)) = (
+            lock(&store).account(),
+            session::contents(&open.carrier, &recovered),
+        ) {
+            let _ = account.vault.set_contents(&id, &contents);
+        }
     }
     let mut session = lock(&state);
     session.set_carrier(open);
@@ -772,16 +801,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn detects_what_opens_a_file() {
+    fn detects_what_is_in_a_file_and_what_opens_it() {
+        let check = |carrier: &Carrier, password: &str| {
+            let found = inspect(carrier, password).unwrap();
+            (found.lock, found.useful, found.contents.join(", "))
+        };
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/v1.png");
         // Holds one open item and one locked with "pw".
         let original = Carrier::open(&fixture).unwrap();
-        assert_eq!(detect_lock(&original, "pw").unwrap(), (Lock::Account, true));
-        assert_eq!(detect_lock(&original, "no").unwrap(), (Lock::Own, false));
+        let all = "Message, secret.txt".to_string();
+        assert_eq!(check(&original, "pw"), (Lock::Account, true, all));
+        let some = "Message, Locked file".to_string();
+        assert_eq!(check(&original, "no"), (Lock::Own, false, some));
 
         let format = original.format();
         let clean = Carrier::from_bytes(format, original.sanitize(format).unwrap().bytes);
-        assert_eq!(detect_lock(&clean, "pw").unwrap(), (Lock::Open, false));
+        assert_eq!(check(&clean, "pw"), (Lock::Open, false, String::new()));
 
         let secret = [Secret {
             data: b"x",
@@ -793,6 +828,7 @@ mod tests {
         };
         let mixed = original.hide(&secret, &protection, format).unwrap();
         let mixed = Carrier::from_bytes(format, mixed);
-        assert_eq!(detect_lock(&mixed, "account").unwrap(), (Lock::Own, true));
+        let some = "Message, Locked file, Message".to_string();
+        assert_eq!(check(&mixed, "account"), (Lock::Own, true, some));
     }
 }

@@ -61,6 +61,10 @@ pub struct Item {
     /// `None` for files stored before this was recorded.
     #[serde(default)]
     pub lock: Option<Lock>,
+    /// What is hidden inside, one label each, such as `Message` or a file name.
+    /// `None` for files stored before this was recorded.
+    #[serde(default)]
+    pub contents: Option<Vec<String>>,
 }
 
 /// An unlocked vault. The list is read from disk each time, so two windows of
@@ -219,6 +223,14 @@ impl Vault {
         Ok((item, data))
     }
 
+    pub fn set_contents(&self, id: &str, contents: &[String]) -> Reply<()> {
+        self.update(|items| {
+            for item in items.iter_mut().filter(|i| i.id == id) {
+                item.contents = Some(contents.to_vec());
+            }
+        })
+    }
+
     pub fn remove(&self, id: &str) -> Reply<()> {
         if !self.items()?.iter().any(|i| i.id == id) {
             return Err("That file is no longer in the vault".into());
@@ -266,6 +278,7 @@ mod tests {
             note: "a note".into(),
             password: Zeroizing::new("hunter2".into()),
             lock: Some(Lock::Account),
+            contents: None,
         }
     }
 
@@ -295,6 +308,10 @@ mod tests {
             ("a.png", &b"picture one"[..])
         );
         assert_eq!(found.password.as_str(), "hunter2");
+        vault.set_contents(&id, &["Message".into()]).unwrap();
+        let items = vault.items().unwrap();
+        assert_eq!(items[0].contents.as_deref().unwrap(), ["Message"]);
+        assert!(items[1].contents.is_none());
 
         vault.remove(&id).unwrap();
         assert!(vault.get(&id).is_err() && vault.remove(&id).is_err());

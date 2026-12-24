@@ -243,6 +243,22 @@ pub fn reveal(
     })
 }
 
+/// A short label for each thing hidden in a file, naming only what was opened.
+pub fn contents(
+    carrier: &Carrier,
+    opened: &BTreeMap<usize, Recovered>,
+) -> Result<Vec<String>, HideAndSeekError> {
+    let payloads = info::inspect(carrier)?.payloads.into_iter().enumerate();
+    Ok(payloads
+        .map(|(i, p)| match opened.get(&(i + 1)) {
+            Some(item) if item.is_file => hideandseek_core::fsutil::safe_filename(&item.filename),
+            Some(_) => "Message".into(),
+            None if p.is_file => "Locked file".into(),
+            None => "Locked message".into(),
+        })
+        .collect())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EncodeView {

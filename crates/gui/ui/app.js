@@ -415,7 +415,9 @@ $("hide-form").onsubmit = once(async () => {
   $("hide-form").inert = false;
   if (!view || (toVault() && !stored)) return;
   showEncoded(view);
-  if (stored) toast(`Stored ${view.name} in your vault`);
+  if (!stored) return;
+  selected = stored.at(-1).id; // highlight it in the vault
+  toast(`Stored ${view.name} in your vault`);
 });
 
 function showEncoded(view) {
@@ -604,12 +606,97 @@ async function refreshVault() {
   if (items) setVault(items);
 }
 
+let vaultItems = [];
+let selected = null; // id of the highlighted file
+let sort = { by: "added", down: true };
+
+const FLAGS = {
+  own: ["vault", "Its own", "Needs its own password"],
+  account: ["check", "Account", "Opens with your account"],
+  open: ["eye", "None", "Not locked"],
+};
+/** What is inside, in words. Unknown for files stored by an older version. */
+const contains = (item) => (item.contents ? item.contents.join(", ") || "Nothing hidden" : "Open it to find out");
+
 function setVault(items) {
-  $("vault-count").textContent = plural(items.length, "File");
-  $("vault-items").replaceChildren(...(items.length ? items.map(stored).reverse() : [blank("Nothing here yet. Add a file you already have, or use Hide Data to make one.")]));
+  vaultItems = items;
+  drawVault();
 }
 
-const FLAGS = { own: ["vault", "Needs its own password"], account: ["check", "Opens with your account"], open: ["eye", "Not locked"] };
+function drawVault() {
+  const wanted = $("vault-search").value.trim().toLowerCase();
+  const text = (i) => [i.name, i.note, contains(i), i.format].join("\n").toLowerCase();
+  const key = (i) => (sort.by === "lock" ? i.lock ?? "" : i[sort.by]);
+  const compare = (a, b) => (typeof key(a) === "string" ? key(a).localeCompare(key(b), undefined, { numeric: true }) : key(a) - key(b));
+  // The backend lists oldest first, which settles ties.
+  const shown = vaultItems.map((item, i) => ({ item, i })).filter(({ item }) => text(item).includes(wanted))
+    .sort((a, b) => (compare(a.item, b.item) || a.i - b.i) * (sort.down ? -1 : 1)).map(({ item }) => item);
+  if (!shown.some((i) => i.id === selected)) selected = shown[0]?.id ?? null;
+
+  $("vault-count").textContent = wanted ? `${shown.length} of ${plural(vaultItems.length, "File")}` : plural(vaultItems.length, "File");
+  $("vault-find").hidden = !vaultItems.length;
+  $("vault-table").hidden = $("vault-tip").hidden = !shown.length;
+  $("vault-empty").hidden = shown.length > 0;
+  $("vault-empty").textContent = vaultItems.length ? "Nothing matches your search." : "Nothing here yet. Add a file you already have, or use Hide Data to make one.";
+  for (const b of $("vault-table").querySelectorAll("[data-sort]")) {
+    const on = b.dataset.sort === sort.by;
+    b.closest("th").setAttribute("aria-sort", !on ? "none" : sort.down ? "descending" : "ascending");
+  }
+  $("vault-table").querySelector("tbody").replaceChildren(...shown.map(vaultRow));
+  drawSelected();
+}
+
+function vaultRow(item) {
+  const flag = FLAGS[item.lock];
+  const row = el("tr", { tabIndex: 0 },
+    el("td", {}, el("strong", { textContent: item.name }), item.note ? el("small", { textContent: item.note }) : null),
+    el("td", { textContent: contains(item) }),
+    el("td", {}, flag ? el("span", { className: "with" }, icon(flag[0]), flag[1]) : "Unknown"),
+    el("td", { textContent: size(item.size) }),
+    el("td", { textContent: new Date(item.added * 1000).toLocaleDateString([], { dateStyle: "medium" }) }));
+  row.dataset.id = item.id;
+  row.onclick = row.onfocus = () => {
+    if (selected === item.id) return;
+    selected = item.id;
+    drawSelected();
+  };
+  row.ondblclick = once(() => openStored(item));
+  row.onkeydown = (event) => {
+    if (event.key === "Enter") row.ondblclick(event);
+    const next = { ArrowDown: row.nextElementSibling, ArrowUp: row.previousElementSibling }[event.key];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  };
+  return row;
+}
+
+/** Highlight the selected row and show what can be done with it. */
+function drawSelected() {
+  for (const row of $("vault-table").querySelectorAll("tbody tr")) row.setAttribute("aria-selected", row.dataset.id === selected);
+  const item = vaultItems.find((i) => i.id === selected);
+  $("vault-selected").hidden = !item;
+  $("vault-item").replaceChildren(...(item ? [stored(item)] : []));
+}
+
+$("vault-search").oninput = drawVault;
+$("vault-search").onkeydown = (event) => event.key === "Enter" && event.preventDefault();
+for (const b of $("vault-table").querySelectorAll("[data-sort]")) {
+  b.onclick = () => {
+    const by = b.dataset.sort;
+    // Text starts at A; sizes and dates start with the biggest and newest.
+    sort = { by, down: sort.by === by ? !sort.down : by === "size" || by === "added" };
+    drawVault();
+  };
+}
+
+async function openStored(item) {
+  const view = await call("vault_open", { id: item.id });
+  if (!view) return;
+  setFile(view);
+  await go("seek");
+  if (item.lock === "own") toast("This file needs its own password");
+}
 
 function stored(item) {
   const secret = el("div", { hidden: true });
@@ -627,17 +714,12 @@ function stored(item) {
   return el("div", { className: "item" }, el("div", { className: "grow" },
     el("strong", { textContent: item.name }),
     el("small", { textContent: `${item.format}, ${size(item.size)}, added ${when(item.added)}` }),
-    item.lock ? el("span", { className: `flag ${item.lock}` }, icon(FLAGS[item.lock][0]), FLAGS[item.lock][1]) : null,
-    item.note ? el("p", { textContent: item.note }) : null,
+    item.lock ? el("span", { className: `flag ${item.lock}` }, icon(FLAGS[item.lock][0]), FLAGS[item.lock][2]) : null,
+    el("p", { textContent: `Contains: ${contains(item)}` }),
+    item.note ? el("p", { textContent: `Note: ${item.note}` }) : null,
     secret,
     el("div", { className: "actions" },
-      button("Open", "seek", once(async () => {
-        const view = await call("vault_open", { id: item.id });
-        if (!view) return;
-        setFile(view);
-        await go("seek");
-        if (item.lock === "own") toast("This file needs its own password");
-      })),
+      button("Open", "seek", once(() => openStored(item)), "btn small solid"),
       button("Save a copy", "down", once(async () => {
         const name = await call("vault_export", { id: item.id });
         if (name) toast(`Saved ${name}${item.lock === "account" ? ". It opens with your account password, so do not send it to anyone" : ""}`);
@@ -654,6 +736,7 @@ $("vault-form").onsubmit = once(async () => {
   const view = await call("vault_add", { encoded: false, note: $("vault-note").value });
   if (!view) return;
   $("vault-form").reset();
+  selected = view.at(-1).id;
   setVault(view);
   toast(`Added ${file.name}. The original file is still where it was`);
 });
@@ -675,7 +758,8 @@ function setAccount(view) {
   all('.peek[aria-pressed="true"]').forEach((peek) => peek.click()); // hide passwords again
   if (!locked) return;
   $("toast").hidden = true;
-  $("vault-items").replaceChildren(); // may show a password
+  setVault([]); // may show a password
+  $("vault-search").value = "";
   $("change-master").reset();
   $("username").value = account.username ?? "";
   $("gate-title").textContent = known ? "Sign In" : "Create Your Account";

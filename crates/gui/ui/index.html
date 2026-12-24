@@ -195,9 +195,15 @@
     </section>
     <section data-page="vault" data-title="Stego Vault" hidden>
       <h1>Stego Vault</h1><p class="sub">Your files, kept encrypted on this computer. Only your account can open them.</p>
-      <div class="cols">
-        <div class="col"><div class="panel grow"><h2 id="vault-count"></h2><div id="vault-items" class="list"></div></div></div>
+      <div class="cols browser">
+        <div class="col"><div class="panel grow">
+          <div class="title"><h2 id="vault-count"></h2><span class="input" id="vault-find"><input type="search" id="vault-search" placeholder="Search names, notes and contents" aria-label="Search the vault" spellcheck="false"></span></div>
+          <table id="vault-table"><thead><tr><th><button data-sort="name">Name</button></th><th>Contains</th><th><button data-sort="lock">Password</button></th><th><button data-sort="size">Size</button></th><th><button data-sort="added">Added</button></th></tr></thead><tbody></tbody></table>
+          <p class="blank-text" id="vault-empty"></p>
+          <p class="note" id="vault-tip">Click a file to see what you can do with it, or double-click to open it.</p>
+        </div></div>
         <form class="col" id="vault-form" autocomplete="off">
+          <div class="panel" id="vault-selected"><h2>Selected File</h2><div id="vault-item"></div></div>
           <div class="panel" data-drop="cover"><h2>Add a File You Already Have</h2><div data-slot="vault"></div>
             <label class="row"><span>Note</span><span class="input"><input type="text" id="vault-note" maxlength="500" placeholder="Optional" spellcheck="false"></span></label>
             <button class="cta" type="submit"><svg aria-hidden="true"><use href="#i-plus"/></svg>Add to Vault</button>

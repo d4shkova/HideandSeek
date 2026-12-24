@@ -197,6 +197,24 @@ body.locked > aside, body.locked > .right { display: none; }
 #history-table td { padding-right: 14px; overflow-wrap: anywhere; vertical-align: top; }
 #history-table td:first-child { white-space: nowrap; color: var(--soft); }
 
+.browser { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
+#vault-form { justify-content: flex-start; }
+#vault-find { flex: 0 1 270px; }
+#vault-find input { padding: 5px 11px; font-size: 12px; -webkit-appearance: none; appearance: none; }
+#vault-table th button { color: inherit; }
+#vault-table th button:hover { color: var(--white); }
+#vault-table [aria-sort="ascending"] button::after { content: " \2191"; }
+#vault-table [aria-sort="descending"] button::after { content: " \2193"; }
+#vault-table td, #vault-table th { padding: 9px 10px; vertical-align: top; }
+#vault-table td { overflow-wrap: anywhere; }
+#vault-table td:nth-child(n+3) { white-space: nowrap; color: var(--soft); }
+#vault-table tbody tr { cursor: pointer; }
+#vault-table tbody tr:hover { background: var(--bg); }
+#vault-table tbody tr[aria-selected="true"] { background: var(--raised); }
+#vault-table tbody tr:focus-visible { outline-offset: -2px; }
+.with { display: flex; gap: 6px; align-items: center; }
+.with svg { width: 13px; height: 13px; }
+
 .dragging .file-box, .dragging [data-drop="secret"] { border-color: var(--white); }
 .dragging [data-drop="secret"] { border-style: dashed; }
 #toast { position: fixed; z-index: 5; right: 26px; top: 72px; max-width: min(520px, 80vw); display: flex; gap: 14px; align-items: center; padding: 12px 14px 12px 18px; border: 1px solid var(--edge); border-radius: 9px; background: var(--raised); box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
@@ -205,5 +223,5 @@ body.locked > aside, body.locked > .right { display: none; }
 #toast-action { font-weight: 600; white-space: nowrap; text-decoration: underline; }
 #toast-close { padding: 3px; color: var(--soft); }
 
-@media (max-width: 1180px) { aside { width: 196px; } header, main { padding-left: 18px; padding-right: 18px; } .cols { gap: 12px; } .metrics { grid-template-columns: 1fr 1fr; } .segmented button { padding: 6px 11px; } .row > span:first-child { width: 104px; } .badge { display: none; } }
+@media (max-width: 1180px) { #vault-form .thumb { display: none; } aside { width: 196px; } header, main { padding-left: 18px; padding-right: 18px; } .cols { gap: 12px; } .metrics { grid-template-columns: 1fr 1fr; } .segmented button { padding: 6px 11px; } .row > span:first-child { width: 104px; } .badge { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } .spinner { animation-duration: 3s; } }
