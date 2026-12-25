@@ -39,10 +39,12 @@ pub struct Encoded {
 pub struct OpenCarrier {
     pub path: PathBuf,
     pub carrier: Carrier,
+    /// Came out of the vault, so its name must not end up in the history.
+    pub from_vault: bool,
 }
 
-pub fn lock(session: &Mutex<Session>) -> MutexGuard<'_, Session> {
-    session.lock().unwrap_or_else(|e| e.into_inner())
+pub fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Session {
@@ -94,8 +96,21 @@ pub struct PayloadView {
 impl OpenCarrier {
     pub fn load(path: PathBuf) -> Result<(Self, CarrierView), HideAndSeekError> {
         let carrier = Carrier::open(&path)?;
+        Self::new(path, carrier, false)
+    }
+
+    pub fn new(
+        path: PathBuf,
+        carrier: Carrier,
+        from_vault: bool,
+    ) -> Result<(Self, CarrierView), HideAndSeekError> {
         let view = view(&path, &carrier)?;
-        Ok((Self { path, carrier }, view))
+        let open = Self {
+            path,
+            carrier,
+            from_vault,
+        };
+        Ok((open, view))
     }
 }
 
@@ -226,6 +241,22 @@ pub fn reveal(
         damaged,
         unlocked_now,
     })
+}
+
+/// A short label for each thing hidden in a file, naming only what was opened.
+pub fn contents(
+    carrier: &Carrier,
+    opened: &BTreeMap<usize, Recovered>,
+) -> Result<Vec<String>, HideAndSeekError> {
+    let payloads = info::inspect(carrier)?.payloads.into_iter().enumerate();
+    Ok(payloads
+        .map(|(i, p)| match opened.get(&(i + 1)) {
+            Some(item) if item.is_file => hideandseek_core::fsutil::safe_filename(&item.filename),
+            Some(_) => "Message".into(),
+            None if p.is_file => "Locked file".into(),
+            None => "Locked message".into(),
+        })
+        .collect())
 }
 
 #[derive(Serialize)]

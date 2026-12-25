@@ -15,6 +15,22 @@ const COMMANDS: &[&str] = &[
     "save_finding",
     "sanitize",
     "clear_session",
+    "load_settings",
+    "save_settings",
+    "list_history",
+    "clear_history",
+    "account_status",
+    "account_create",
+    "sign_in",
+    "sign_out",
+    "change_password",
+    "delete_account",
+    "vault_status",
+    "vault_add",
+    "vault_open",
+    "vault_password",
+    "vault_export",
+    "vault_remove",
 ];
 
 fn main() {

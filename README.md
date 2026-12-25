@@ -110,6 +110,11 @@ Open or drop in an image or audio file, then pick a screen:
 - **Seek / Extract**: list what is inside a file, unlock it, then copy or save it.
 - **Steganalysis**: look for data hidden by any tool.
 - **Clean File**: save a copy with hidden data destroyed.
+- **Stego Vault**: your files, kept encrypted on this computer. **Hide Data** can store its result here directly, locked with your account password (opens without typing anything) or with a password of its own (the vault marks the file and asks each time, since that password is not stored). Files are listed with what they contain, and can be sorted and searched.
+- **History**: what you did to which file. Forgotten when the app closes unless you choose to keep it. Files opened from the vault are left out.
+- **Settings**: default encryption and compression, when the app locks itself, whether to keep history, and changing your password or deleting the account.
+
+The first time it starts, the app asks you to create an account: a username and password that exist only on this computer. It asks for them at every start, and again after 10 minutes without activity. The password also locks the vault and **cannot be recovered**; if you forget it, all you can do is delete the account and its vault. If you made a vault before accounts existed, use its master password when creating the account.
 
 The original file is never changed unless you choose to save over it.
 
@@ -118,7 +123,10 @@ How it is locked down:
 - Works entirely offline; the window's content policy blocks all network access.
 - The window cannot read or write files itself. It can only ask the Rust backend for a fixed list of actions, on files you picked in a system dialog or dropped in.
 - Recovered files stay in the backend until you save them. Messages are shown as plain text only.
-- Nothing is written to disk except files you save. **Clear session** forgets the open file and everything revealed.
+- Nothing is written to disk except files you save, your username, the encrypted vault, settings you change, and history if you turn on keeping it. (On Linux the web view also creates a few housekeeping files, with nothing about you or your files in them.) Kept history is not encrypted and includes file names, but never passwords, messages or folder locations.
+- The vault uses XChaCha20-Poly1305 with a random key, itself locked by your account password through Argon2id. The password is not stored in any form outside the encrypted vault. Names, notes and passwords are encrypted too; only the number of files and their sizes can be seen.
+- While locked, the backend refuses everything except signing in. **Lock** keeps unfinished work in memory for your return; **Clear session** forgets the open file and everything revealed, and clears history unless you keep it.
+- Signing in protects your vault, not the whole computer. Do not send out files locked with your account password: whoever gets one can try to guess it.
 
 ---
 
